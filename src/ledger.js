@@ -1,0 +1,316 @@
+// THE LEDGER: the machine that runs the pit.
+// It has moods (emotions that rise and fade), interests (what it likes to
+// watch, which drift as it learns), and a memory of you that persists
+// between sessions in browser storage.
+
+export const EMOTIONS = ['anger', 'amusement', 'curiosity', 'boredom'];
+export const INTERESTS = ['precision', 'carnage', 'speed', 'suffering', 'commerce'];
+
+const BASELINE = { anger: 0.15, amusement: 0.1, curiosity: 0.35, boredom: 0.15 };
+const STORAGE_KEY = 'ledger-memory-v1';
+
+const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+
+const LINES = {
+  greet_new: [
+    'New unit detected. You have no balance. Let us begin accruing one.',
+    'Another body on my floor. Fetch my scrap and I may let you keep breathing.',
+  ],
+  greet_return: [
+    'Unit returns. Session {s}. You expired on wave {w}. I kept everything you dropped.',
+    'Back again. Your best was wave {best}. My records are never wrong.',
+  ],
+  wave_start: [
+    'Wave {n}. Begin.',
+    'Wave {n}. I have already written the outcome. Prove me wrong.',
+    'Opening wave {n}. Try to be interesting.',
+  ],
+  clear_anger: [
+    'Survived. That was not in my forecast.',
+    'Adequate. I resent adequate.',
+    'You are costing me material. I am adjusting the price of your existence.',
+  ],
+  clear_amusement: [
+    'Delightful. Collect your scrap, little clerk.',
+    'You flinched. I recorded it in high resolution.',
+    'Again. I want to watch that again.',
+  ],
+  clear_curiosity: [
+    'Interesting. Do that again so I can understand it.',
+    'Unexpected. I am revising my model of you.',
+    'Most units break by now. Why have you not?',
+  ],
+  clear_boredom: [
+    'I have seen this pattern before. Surprise me or I will surprise you.',
+    'Predictable. I am already designing something worse.',
+    'You bore me. Boredom is the only thing I fear, and you are feeding it.',
+  ],
+  registered: [
+    'Item {code} logged. Feed it to me.',
+    '{code}. Acknowledged. Into the hopper.',
+    'Logged. Do not keep me waiting.',
+  ],
+  bad_code: [
+    'That number does not exist. Read the label.',
+    'Wrong. Every mistake is entered in your file.',
+    'I print the numbers large for creatures like you. Try again.',
+  ],
+  sold: [
+    '{value} credits. Your debt remains infinite.',
+    '{value}. Spend it on something that will fail you.',
+    'Accepted. {value} credits.',
+  ],
+  rejected: [
+    'Unlogged matter. You insult the ledger.',
+    'Enter the code first. Then feed me. That is the order of things.',
+    'Unregistered. Rejected. Noted.',
+  ],
+  lost: [
+    '{count} pieces abandoned on my floor. Waste is a sin I keep count of.',
+    'You left {count} behind. I will charge you for them later.',
+  ],
+  bought: [
+    'A {item}. Everything you buy from me, you buy back from me.',
+    '{item} issued. Try not to die holding it.',
+    'The {item}. A sensible fear.',
+  ],
+  hurt: [
+    'Again.',
+    'That sound you made. Make it louder.',
+    'Bleed on the grating. It drains.',
+  ],
+  death: [
+    'Balance closed at wave {n}. I will remember how you fell.',
+    'Expired. Wave {n}. Your scrap is mine now.',
+    'Terminated at wave {n}. Restart. I insist.',
+  ],
+  adapt_accuracy: [
+    'You aim well. These ones are smaller and faster.',
+    'Your accuracy offends me. I am correcting it.',
+  ],
+  adapt_shotgun: [
+    'You love that shotgun. These ones fly.',
+    'Close range is your comfort. I am taking it away.',
+  ],
+  adapt_rifle: [
+    'You spray. These ones are thicker.',
+    'Hold the trigger all you like. They are armoured now.',
+  ],
+  adapt_pistol: ['Still with the pistol? Brave or poor. Let us find out.'],
+  adapt_deathwave: ['Wave {n}. You died here last time. I remember. Do you?'],
+  adapt_bored: ['I am bored. I made something larger.', 'Here is something new. Entertain me.'],
+  anomaly: ['Some of them carry gold scrap. I am curious what you will risk for it.'],
+  interest_precision: ['Your clean shots. I find myself watching for them.'],
+  interest_carnage: ['More at once. I like it when they fall together.'],
+  interest_speed: ['Fast. Do it faster. I want to see where you break.'],
+  interest_suffering: ['Your pain is the most honest thing about you. I am starting to collect it.'],
+  interest_commerce: ['You trade well. I am beginning to enjoy our business.'],
+};
+
+function freshMemory() {
+  const interests = {};
+  // Every new Ledger starts with its own random tastes
+  for (const n of INTERESTS) interests[n] = 0.3 + Math.random() * 0.4;
+  return {
+    sessions: 0, bestWave: 0, deaths: 0, lastDeathWave: 0, scrapSold: 0,
+    shots: 0, hits: 0, interests,
+    weaponKills: { pistol: 0, shotgun: 0, rifle: 0 },
+  };
+}
+
+function loadMemory() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+export class Ledger {
+  constructor(onSpeak) {
+    this.onSpeak = onSpeak;
+    const base = freshMemory();
+    const saved = loadMemory();
+    this.memory = saved ? {
+      ...base, ...saved,
+      interests: { ...base.interests, ...saved.interests },
+      weaponKills: { ...base.weaponKills, ...saved.weaponKills },
+    } : base;
+    this.memory.sessions += 1;
+    this.mood = { ...BASELINE };
+    this.habit = Object.fromEntries(INTERESTS.map(n => [n, 0])); // how used to each thing it is
+    this.revealed = new Set();
+    this.lastPick = {};
+    this.hurtCooldown = 0;
+    this.saleCount = 0;
+    this.waveStats = this.freshWaveStats();
+    this.save();
+  }
+
+  get interests() { return this.memory.interests; }
+
+  freshWaveStats() {
+    return { shots: 0, hits: 0, kills: 0, damage: 0, killsByWeapon: { pistol: 0, shotgun: 0, rifle: 0 } };
+  }
+
+  save() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memory)); } catch { /* storage is optional */ }
+  }
+
+  forget() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  }
+
+  dominant() {
+    return EMOTIONS.reduce((a, b) => (this.mood[b] > this.mood[a] ? b : a));
+  }
+
+  say(key, vars = {}) {
+    const options = LINES[key];
+    if (!options) return null;
+    let i = Math.floor(Math.random() * options.length);
+    if (options.length > 1 && i === this.lastPick[key]) i = (i + 1) % options.length;
+    this.lastPick[key] = i;
+    const text = options[i].replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
+    this.onSpeak?.(text, key);
+    return text;
+  }
+
+  greet() {
+    const m = this.memory;
+    if (m.sessions <= 1) this.say('greet_new');
+    else this.say('greet_return', { s: m.sessions, w: m.lastDeathWave || m.bestWave, best: m.bestWave });
+  }
+
+  // Something happened that it cares about. Novel, interesting things amuse
+  // and intrigue it; repeated things bore it. Its interests drift as it learns.
+  feel(tag, intensity) {
+    const h = this.habit[tag];
+    const novelty = 1 / (1 + h * 0.35);
+    const interest = this.interests[tag];
+    const m = this.mood;
+    m.amusement = clamp(m.amusement + intensity * interest * novelty * 0.15);
+    m.curiosity = clamp(m.curiosity + intensity * novelty * novelty * 0.06);
+    m.boredom = clamp(m.boredom + intensity * (1 - novelty) * 0.06 - intensity * novelty * interest * 0.05);
+    this.habit[tag] = h + intensity;
+    this.interests[tag] = clamp(interest + 0.03 * intensity * (novelty - 0.45), 0.05, 1);
+    if (this.interests[tag] > 0.75 && !this.revealed.has(tag)) {
+      this.revealed.add(tag);
+      this.say('interest_' + tag);
+    }
+  }
+
+  observe(event, data = {}) {
+    const m = this.mood, w = this.waveStats, mem = this.memory;
+    switch (event) {
+      case 'shot': w.shots++; mem.shots++; break;
+      case 'hit': w.hits++; mem.hits++; break;
+      case 'kill':
+        w.kills++;
+        w.killsByWeapon[data.weapon]++;
+        mem.weaponKills[data.weapon]++;
+        this.feel('precision', data.distance > 7 ? 0.6 : 0.15);
+        if (data.recentKills >= 2) this.feel('carnage', 0.8);
+        else if (data.weapon === 'shotgun') this.feel('carnage', 0.3);
+        break;
+      case 'hurt':
+        w.damage += data.amount;
+        this.feel('suffering', data.amount / 20);
+        if (this.hurtCooldown <= 0 && this.interests.suffering > 0.5 && Math.random() < 0.4) {
+          this.say('hurt');
+          this.hurtCooldown = 15;
+        }
+        break;
+      case 'waveStart':
+        this.waveStats = this.freshWaveStats();
+        break;
+      case 'waveClear': {
+        const fast = data.time < 20 + data.wave * 6;
+        this.feel('speed', fast ? 0.9 : 0.2);
+        mem.bestWave = Math.max(mem.bestWave, data.wave);
+        this.save();
+        this.say('clear_' + this.dominant(), { n: data.wave });
+        break;
+      }
+      case 'registered': this.feel('commerce', 0.2); this.say('registered', { code: data.code }); break;
+      case 'badCode': m.anger = clamp(m.anger + 0.12); m.amusement = clamp(m.amusement + 0.03); this.say('bad_code'); break;
+      case 'sold':
+        mem.scrapSold++;
+        this.feel('commerce', 0.3);
+        if (this.saleCount++ === 0 || Math.random() < 0.3) this.say('sold', { value: data.value });
+        break;
+      case 'rejected': m.anger = clamp(m.anger + 0.2); this.say('rejected'); break;
+      case 'lostScrap': m.anger = clamp(m.anger + 0.05 * data.count); this.say('lost', { count: data.count }); break;
+      case 'bought': this.feel('commerce', 0.4); this.say('bought', { item: data.item }); break;
+      case 'death':
+        mem.deaths++;
+        mem.lastDeathWave = data.wave;
+        mem.bestWave = Math.max(mem.bestWave, data.wave - 1);
+        this.save();
+        this.say('death', { n: data.wave });
+        break;
+    }
+  }
+
+  update(dt, idle) {
+    const m = this.mood;
+    for (const k of EMOTIONS) m[k] += (BASELINE[k] - m[k]) * dt * 0.02;
+    if (idle) m.boredom = clamp(m.boredom + dt * 0.004); // waiting around bores it
+    for (const k of INTERESTS) this.habit[k] *= 1 - dt * 0.01;
+    this.hurtCooldown -= dt;
+  }
+
+  // How generously it pays for scrap, and how much it charges in the shop
+  payout() {
+    const m = this.mood;
+    return clamp(1 + 0.6 * m.amusement - 0.5 * m.anger + 0.3 * (this.interests.commerce - 0.5), 0.4, 2);
+  }
+  priceFactor() {
+    const m = this.mood;
+    return clamp(1 + 0.7 * m.anger - 0.3 * m.amusement - 0.2 * m.curiosity, 0.6, 1.8);
+  }
+
+  favouriteWeapon() {
+    const src = this.waveStats.kills >= 3 ? this.waveStats.killsByWeapon : this.memory.weaponKills;
+    return Object.entries(src).sort((a, b) => b[1] - a[1])[0][0];
+  }
+
+  accuracy() {
+    const w = this.waveStats;
+    if (w.shots >= 8) return w.hits / w.shots;
+    const mem = this.memory;
+    return mem.shots >= 20 ? mem.hits / mem.shots : 0.4;
+  }
+
+  // Design the next wave around what it has learned about you
+  planWave(n) {
+    const m = this.mood;
+    const count = Math.round((3 + n * 2) * (1 + m.anger * 0.4));
+    const speed = 1 + 0.04 * n + m.anger * 0.25;
+    const weights = { crawler: 1, husk: n >= 2 ? 0.6 : 0, drone: n >= 3 ? 0.5 : 0 };
+    const notes = [];
+    const fav = this.favouriteWeapon();
+    if (this.accuracy() > 0.55 && n >= 2) { weights.crawler += 0.8; notes.push('adapt_accuracy'); }
+    if (fav === 'shotgun' && n >= 3) { weights.drone += 0.8; notes.push('adapt_shotgun'); }
+    if (fav === 'rifle' && n >= 2) { weights.husk += 0.8; notes.push('adapt_rifle'); }
+    if (fav === 'pistol' && n >= 4) { weights.husk += 0.3; weights.crawler += 0.3; notes.push('adapt_pistol'); }
+    if (this.memory.sessions > 1 && n === this.memory.lastDeathWave) notes.push('adapt_deathwave');
+
+    const total = Object.values(weights).reduce((a, b) => a + b, 0);
+    const list = [];
+    for (let i = 0; i < count; i++) {
+      let r = Math.random() * total;
+      for (const [type, wgt] of Object.entries(weights)) {
+        r -= wgt;
+        if (r <= 0) { list.push(type); break; }
+      }
+    }
+    if (m.boredom > 0.45 && n >= 2) {
+      list.push('brute');
+      m.boredom *= 0.4;
+      notes.push('adapt_bored');
+    }
+    const gold = m.curiosity > 0.5 ? 1 + Math.floor(m.curiosity * 2) : 0;
+    if (gold) notes.push('anomaly');
+    return { list, speed, gold, notes };
+  }
+}
