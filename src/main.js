@@ -3,12 +3,12 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { Ledger, EMOTIONS, INTERESTS } from './ledger.js';
 import * as art from './art.js';
+import { buildMap } from './map.js';
 
 // =====================================================================
 // Settings
 // =====================================================================
 const ARENA_R = 12;          // wall radius
-const PLAY_R = 10;           // how far from the centre you can walk
 const GRAVITY = 9.8;
 const SNAP_ANGLE = Math.PI / 6;
 const MOVE_SPEED = 2.4;      // metres per second with the left stick
@@ -144,14 +144,10 @@ function startDrone() {
 // =====================================================================
 // Arena
 // =====================================================================
-const floorTex = art.gratingTexture();
-floorTex.repeat.set(10, 10);
-const floor = new THREE.Mesh(
-  new THREE.CircleGeometry(ARENA_R, 48),
-  new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8, metalness: 0.5 })
-);
-floor.rotation.x = -Math.PI / 2;
-scene.add(floor);
+const darkMetal = new THREE.MeshStandardMaterial({ color: 0x241c1a, roughness: 0.6, metalness: 0.7 });
+// The pit, the foundry, the scrapyard and the corridors between them (see map.js)
+const map = buildMap(scene);
+const gates = map.gates;
 
 const ring = new THREE.Mesh(
   new THREE.RingGeometry(2.8, 2.88, 64).rotateX(-Math.PI / 2),
@@ -168,41 +164,6 @@ for (let i = 0; i < 18; i++) {
   crack.position.set(Math.sin(a) * r0, 0.012, Math.cos(a) * r0);
   crack.rotation.y = a + (Math.random() - 0.5) * 1.2;
   scene.add(crack);
-}
-
-const wallTex = art.wallTexture();
-wallTex.repeat.set(8, 3);
-const wall = new THREE.Mesh(
-  new THREE.CylinderGeometry(ARENA_R, ARENA_R, 16, 48, 1, true),
-  new THREE.MeshStandardMaterial({ map: wallTex, side: THREE.BackSide, roughness: 0.9, metalness: 0.3 })
-);
-wall.position.y = 8;
-scene.add(wall);
-
-const darkMetal = new THREE.MeshStandardMaterial({ color: 0x241c1a, roughness: 0.6, metalness: 0.7 });
-for (let i = 0; i < 10; i++) {
-  const a = (i / 10) * Math.PI * 2;
-  const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 16, 0.9), darkMetal);
-  pillar.position.set(Math.sin(a) * (ARENA_R - 0.6), 8, Math.cos(a) * (ARENA_R - 0.6));
-  pillar.rotation.y = a;
-  scene.add(pillar);
-}
-for (const y of [3.2, 9]) {
-  const pipe = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R - 0.3, 0.18, 6, 64), darkMetal);
-  pipe.rotation.x = Math.PI / 2; pipe.position.y = y;
-  scene.add(pipe);
-}
-
-// Spawn gates in the wall
-const gates = [];
-for (let i = 0; i < 6; i++) {
-  const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-  const mat = new THREE.MeshBasicMaterial({ color: 0x3a0805 });
-  const gate = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.8), mat);
-  gate.position.set(Math.sin(a) * (ARENA_R - 0.05), 1.4, Math.cos(a) * (ARENA_R - 0.05));
-  gate.lookAt(0, 1.4, 0);
-  scene.add(gate);
-  gates.push({ angle: a, mat, glow: 0 });
 }
 
 // Rising embers
@@ -255,7 +216,7 @@ const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };
 function speak(text) {
   speech.last = text;
   speech.queue.push(text);
-  if (speech.queue.length > 4) speech.queue.shift();
+  if (speech.queue.length > 6) speech.queue.shift();
 }
 
 // The Ledger's voice: the browser's built-in speech, pitched down.
@@ -1059,6 +1020,7 @@ function fire(origin, dir, hand) {
   const targets = [];
   for (const e of G.enemies) targets.push(...e.hitboxes);
   for (const pr of G.projectiles) targets.push(pr.mesh);
+  targets.push(...map.solids); // walls and cover stop bullets
   const spread = w.spread * (G.twoHanded ? 0.5 : 1) + G.bloom;
   let hitAny = false;
   for (let i = 0; i < w.pellets; i++) {
@@ -1073,9 +1035,9 @@ function fire(origin, dir, hand) {
     if (hit) {
       shotEnd.copy(hit.point);
       const ud = hit.object.userData;
-      if (ud.projectile) destroyProjectile(ud.projectile, true);
-      else damageEnemy(ud.enemy, dmg, ud.weak);
-      hitAny = true;
+      if (ud.projectile) { destroyProjectile(ud.projectile, true); hitAny = true; }
+      else if (ud.enemy) { damageEnemy(ud.enemy, dmg, ud.weak); hitAny = true; }
+      else noise(5000 + Math.random() * 2000, 0.04, 0.08); // ricochet off a wall
     } else {
       shotEnd.copy(origin).addScaledVector(shotDir, 30);
     }
@@ -1178,13 +1140,23 @@ function buildEnemy(type) {
   return { group, hitbox, hitboxes: [hitbox, ...(parts.extraHitboxes ?? [])], body, parts };
 }
 
+// Enemies pour in from gates in every zone, but not right on top of you
+function pickGate() {
+  camera.getWorldPosition(camWorld);
+  const far = gates.filter(g => Math.hypot(g.pos.x - camWorld.x, g.pos.z - camWorld.z) > 9);
+  const list = far.length ? far : gates;
+  return list[Math.floor(Math.random() * list.length)];
+}
+function nearestGate(p) {
+  return gates.reduce((a, g) => (Math.hypot(g.pos.x - p.x, g.pos.z - p.z) < Math.hypot(a.pos.x - p.x, a.pos.z - p.z) ? g : a));
+}
+
 function spawnEnemy(type, gold) {
   const spec = ENEMY_TYPES[type];
-  const gate = gates[Math.floor(Math.random() * gates.length)];
+  const gate = pickGate();
   gate.glow = 1;
   const built = buildEnemy(type);
-  const r = ARENA_R - 0.8;
-  built.group.position.set(Math.sin(gate.angle) * r, spec.fly ?? 0, Math.cos(gate.angle) * r);
+  built.group.position.set(gate.pos.x, spec.fly ?? 0, gate.pos.z);
   scene.add(built.group);
   const hp = spec.boss ? (G.boss?.hp ?? spec.hp) : spec.hp;
   const e = {
@@ -1295,6 +1267,7 @@ function updateProjectiles(dt) {
       hurtPlayer(pr.damage);
       continue;
     }
+    if (map.blocksPoint(pr.mesh.position)) { destroyProjectile(pr, true); continue; }
     if (pr.life <= 0 || pr.mesh.position.y < 0) destroyProjectile(pr);
   }
 }
@@ -1314,9 +1287,9 @@ function thiefLogic(e, dt) {
   const p = e.group.position;
   let tx, tz;
   if (e.carrying) {
-    const a = Math.atan2(p.x, p.z);
-    tx = Math.sin(a) * ARENA_R; tz = Math.cos(a) * ARENA_R;
-    if (Math.hypot(p.x, p.z) > ARENA_R - 1.0) { thiefEscape(e); return true; }
+    const g = nearestGate(p);
+    tx = g.pos.x; tz = g.pos.z;
+    if (Math.hypot(p.x - tx, p.z - tz) < 1.0) { thiefEscape(e); return true; }
   } else {
     let best = null, bestD = Infinity;
     for (const s of G.scraps) {
@@ -1328,12 +1301,33 @@ function thiefLogic(e, dt) {
     if (bestD < 0.35) { stealScrap(e, best); return true; }
     tx = best.mesh.position.x; tz = best.mesh.position.z;
   }
-  const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
-  p.x += (dx / d) * e.speed * dt;
-  p.z += (dz / d) * e.speed * dt;
-  e.group.rotation.y = Math.atan2(dx, dz);
+  moveEnemy(e, tx, tz, dt);
   e.attacking = false;
   return true;
+}
+
+// Walk an enemy toward a target, routing through corridors and around cover
+function moveEnemy(e, tx, tz, dt) {
+  const p = e.group.position;
+  e.navT = (e.navT ?? 0) - dt;
+  if (e.navT <= 0 || !e.wp) { e.wp = map.nextWaypoint(p.x, p.z, tx, tz); e.navT = 0.4; }
+  const wx = e.wp.direct ? tx : e.wp.x, wz = e.wp.direct ? tz : e.wp.z;
+  const dx = wx - p.x, dz = wz - p.z, d = Math.hypot(dx, dz);
+  if (d < 0.3) { e.navT = 0; return; }
+  const px = p.x, pz = p.z;
+  p.x += (dx / d) * e.speed * dt;
+  p.z += (dz / d) * e.speed * dt;
+  map.resolve(p, e.spec.boss ? 0.8 : 0.35, px, pz);
+  e.group.rotation.y = Math.atan2(dx, dz);
+  // Wedged on something: sidestep for a moment
+  const moved = Math.hypot(p.x - px, p.z - pz);
+  e.stuck = moved < e.speed * dt * 0.2 ? (e.stuck ?? 0) + dt : 0;
+  if (e.stuck > 1.5) {
+    const side = Math.random() < 0.5 ? 1 : -1;
+    p.x += (-dz / d) * side * 0.5; p.z += (dx / d) * side * 0.5;
+    map.resolve(p, 0.35, px, pz);
+    e.stuck = 0; e.navT = 0;
+  }
 }
 function stealScrap(e, s) {
   s.carriedBy = e;
@@ -1382,10 +1376,10 @@ function updateEnemies(dt) {
     if (!(e.spec.thief && thiefLogic(e, dt))) {
       e.group.rotation.y = Math.atan2(dx, dz);
       const r = e.spec.ranged;
-      const holdAtRange = r && dist < r.range * 0.9; // ranged enemies stop and shoot
+      const sees = !r || map.lineClear(p.x, p.z, camWorld.x, camWorld.z);
+      const holdAtRange = r && sees && dist < r.range * 0.9; // ranged enemies stop and shoot when they can see you
       if (dist > e.spec.reach && !holdAtRange) {
-        p.x += (dx / dist) * e.speed * dt;
-        p.z += (dz / dist) * e.speed * dt;
+        moveEnemy(e, camWorld.x, camWorld.z, dt);
         e.attacking = false;
       } else if (dist <= e.spec.reach && G.state === 'wave') {
         e.attacking = true;
@@ -1393,16 +1387,18 @@ function updateEnemies(dt) {
       } else {
         e.attacking = false;
       }
-      if (r && dist < r.range && G.state === 'wave') rangedLogic(e, dt);
+      if (r && sees && dist < r.range && G.state === 'wave') rangedLogic(e, dt);
     }
     if (e.spec.boss) bossLogic(e, dt);
-    // keep them from stacking on top of each other
+    // keep them from stacking on top of each other (without shoving them into walls)
+    const sx = p.x, sz = p.z;
     for (const o of G.enemies) {
       if (o === e) continue;
       sepVec.subVectors(p, o.group.position); sepVec.y = 0;
       const d = sepVec.length();
       if (d > 0.001 && d < 0.8) p.addScaledVector(sepVec, ((0.8 - d) / d) * 0.5 * dt * 4);
     }
+    map.resolve(p, e.spec.boss ? 0.8 : 0.35, sx, sz);
     // animation
     const stride = Math.sin(e.t * e.speed * 5);
     if (e.parts.legs) e.parts.legs.forEach((l, i) => { l.rotation.x = stride * 0.5 * (i % 2 ? 1 : -1); });
@@ -1596,12 +1592,12 @@ function flyScrap(s, dt) {
     v.x *= 0.7; v.z *= 0.7;
     s.spin.multiplyScalar(0.6);
   }
-  // Arena wall
-  const r = Math.hypot(p.x, p.z);
-  if (r > ARENA_R - 0.3) {
-    p.x *= (ARENA_R - 0.3) / r; p.z *= (ARENA_R - 0.3) / r;
+  // Walls and cover
+  if (!map.isWalkable(p.x, p.z, 0.05) || map.blocksPoint(p)) {
+    if (s.prevX !== undefined) { p.x = s.prevX; p.z = s.prevZ; }
     v.x *= -0.5; v.z *= -0.5;
   }
+  s.prevX = p.x; s.prevZ = p.z;
   // Once it settles, its antigrav kicks back in and it floats up again
   s.rest = v.lengthSq() < 0.05 ? s.rest + dt : 0;
   if (s.rest > 0.8) { s.flying = false; s.rest = 0; }
@@ -1660,6 +1656,8 @@ function startWave() {
   ledger.say('wave_start', { n: G.wave });
   const weapon = plan.boss ? WEAPONS[plan.boss.resist].name.toLowerCase() : '';
   for (const note of plan.notes) ledger.say(note, { n: G.wave, weapon });
+  camera.getWorldPosition(camWorld);
+  for (const [key, vars] of map.reshape(ledger.mood, camWorld)) ledger.say(key, vars);
   tone(55, 1.2, 0.3, 'sawtooth', 30);
   startBtn.set('WAVE ' + G.wave, false);
   setTermMessage('SURVIVE');
@@ -1677,6 +1675,7 @@ function updateWave(dt) {
   if (!G.spawnQueue.length && !G.enemies.length) {
     G.state = 'intermission';
     clearProjectiles();
+    map.calm();
     ledger.observe('waveClear', { wave: G.wave, time: G.waveTime });
     startBtn.set('START WAVE', true);
     setTermMessage('COLLECT AND LOG SCRAP');
@@ -1731,6 +1730,7 @@ function gameOver() {
   G.dare = null; G.offer = null;
   showWagerButtons(false);
   clearProjectiles();
+  map.calm();
   ledger.observe('death', { wave: G.wave });
   startBtn.set('RESTART', true);
   setTermMessage('BALANCE CLOSED', '#ff5a3a');
@@ -1790,6 +1790,7 @@ function restart() {
     offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(),
   });
   deathPanel.visible = false;
+  map.calm();
   showWagerButtons(false);
   equip('pistol');
   startBtn.set('START WAVE', true);
@@ -2082,6 +2083,7 @@ function updatePointer(hand) {
 
 // Walking with the left thumbstick, in the direction you're looking
 const blockers = [new THREE.Vector3(-1.0, 0, -1.25), new THREE.Vector3(1.0, 0, -1.25), HOPPER];
+for (const b of blockers) map.addCircle(b.x, b.z, 0.45); // terminals and hopper are solid
 const headQuat = new THREE.Quaternion(), moveFwd = new THREE.Vector3(), moveRight = new THREE.Vector3(), moveStep = new THREE.Vector3();
 function walk(x, y, dt) {
   if (Math.hypot(x, y) < 0.15) return; // dead zone
@@ -2091,27 +2093,24 @@ function walk(x, y, dt) {
   moveStep.copy(moveFwd).multiplyScalar(-y).addScaledVector(moveRight, x);
   if (moveStep.lengthSq() > 1) moveStep.normalize();
   moveStep.multiplyScalar(MOVE_SPEED * dt);
-  player.position.add(moveStep);
+  camera.getWorldPosition(camWorld);
+  const nx = camWorld.x + moveStep.x, nz = camWorld.z + moveStep.z;
+  if (map.canStand(nx, nz)) player.position.add(moveStep);
+  else if (map.canStand(nx, camWorld.z)) { player.position.x += moveStep.x; moveStep.z = 0; }
+  else if (map.canStand(camWorld.x, nz)) { player.position.z += moveStep.z; moveStep.x = 0; }
+  else return;
   G.waveStats.moved += moveStep.length();
 }
 // Keep you inside the arena and out of the terminals and hopper
+// Walking in your real room can't take you through walls or cover either
+const lastGood = new THREE.Vector3();
 function keepInBounds() {
   camera.getWorldPosition(camWorld);
-  const r = Math.hypot(camWorld.x, camWorld.z);
-  if (r > PLAY_R) {
-    const k = (r - PLAY_R) / r;
-    player.position.x -= camWorld.x * k;
-    player.position.z -= camWorld.z * k;
-    camera.getWorldPosition(camWorld);
-  }
-  for (const b of blockers) {
-    const dx = camWorld.x - b.x, dz = camWorld.z - b.z, d = Math.hypot(dx, dz);
-    if (d < 0.5 && d > 0.0001) {
-      const push = (0.5 - d) / d;
-      player.position.x += dx * push;
-      player.position.z += dz * push;
-    }
-  }
+  if (map.canStand(camWorld.x, camWorld.z)) { lastGood.set(camWorld.x, 0, camWorld.z); return; }
+  const target = lastGood.clone();
+  if (!map.canStand(target.x, target.z)) map.pushOut(target, 0.3);
+  player.position.x += target.x - camWorld.x;
+  player.position.z += target.z - camWorld.z;
 }
 function snapTurn(angle) {
   camera.getWorldPosition(camWorld);
@@ -2211,7 +2210,7 @@ window.addEventListener('resize', () => {
 // Atmosphere: the pit reacts to the Ledger's anger and your health
 // =====================================================================
 const fogCalm = new THREE.Color(0x1a0505), fogRage = new THREE.Color(0x4a0804);
-let beatT = 0;
+let beatT = 0, lavaT = 0;
 function updateAtmosphere(dt, t) {
   const anger = ledger.mood.anger;
   scene.fog.color.copy(fogCalm).lerp(fogRage, anger);
@@ -2256,6 +2255,14 @@ renderer.setAnimationLoop(() => {
   updateEnemies(dt);
   updateProjectiles(dt);
   updateAtmosphere(dt, t);
+  camera.getWorldPosition(camWorld);
+  map.update(dt, t, ledger.mood, camWorld);
+  const lava = G.state === 'wave' ? map.hazardAt(camWorld.x, camWorld.z) : 0;
+  if (lava) {
+    hurtPlayer(lava * dt);
+    lavaT -= dt;
+    if (lavaT <= 0) { noise(900, 0.3, 0.2); lavaT = 0.3; }
+  }
   updateScraps(dt);
   updateGibs(dt);
   ledger.update(dt, G.state === 'intermission');
@@ -2293,6 +2300,6 @@ renderer.setAnimationLoop(() => {
 window.game = {
   G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
-  leftHand, rightHandModel, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
+  leftHand, rightHandModel, map, player, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };

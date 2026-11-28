@@ -119,6 +119,10 @@ const LINES = {
   ],
   boss_killed: ['You broke my auditor. I will build a better one.', 'The audit is over. For now.'],
   adapt_static: ['You never move. These ones spit from a distance.', 'Rooted in one spot like a weed. Let us see you dodge.'],
+  reshape_door: ['I have sealed the {where}. Find another way.', 'The {where} is closed. Adapt, or do not.'],
+  reshape_cover_many: ['I have raised walls for you to hide behind. Hiding will not save you.', 'Cover. A gift. Gifts from me are never free.'],
+  reshape_cover_few: ['No cover this time. Stand in the open where I can see you.', 'I have lowered the walls. Nowhere to hide.'],
+  reshape_flood: ['The furnaces are overflowing. Mind your feet.', 'I am flooding the floor. Molten metal does not negotiate.'],
   stolen: ['Mine now.', 'Finders keepers. That is the oldest law I have.', 'Collected. Not by you.'],
 };
 

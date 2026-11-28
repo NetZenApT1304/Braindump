@@ -16,6 +16,24 @@ Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 - **Voice:** it speaks its lines out loud using the headset's built-in speech, pitched down. If the browser has no voices, it falls back to robotic chirps.
 - **Memory:** it remembers you between sessions (stored in the browser), including your best wave and where you died. It greets you accordingly and taunts you on the wave that killed you last time.
 
+## The map
+
+Three zones joined in a loop by corridors, so there's always more than one way round:
+
+- **The Pit:** the hub, with the keypad terminal, hopper, shop and the Ledger's eye. Catwalk ring overhead, pistons, turning gears, hanging chains, crate stacks for cover, and lava channels in the floor.
+- **The Foundry (north):** furnaces, a hanging crucible pouring molten metal, a conveyor belt, pillars, and a lava channel you cross on two bridges.
+- **The Scrapyard (east):** scrap piles and crushed blocks for cover, a turning crane, flickering lamps and a flood pit.
+- **Corridors:** north (Pit to Foundry), east (Pit to Scrapyard) and a back corridor (Foundry to Scrapyard), each with a blast door.
+
+Enemies spawn from gates in every zone and find their way to you through the corridors. Walls and cover stop bullets and spitter shots.
+
+**The Ledger rebuilds the place every wave**, depending on its mood:
+- It can seal one blast door, forcing you and the enemies the long way round.
+- Hydraulic barriers rise out of the Pit floor for cover (more when it's amused) or sink to leave you exposed (when it's angry).
+- When it's angry, lava floods the Pit's channels, the Foundry pool and the Scrapyard pit. Standing in lava hurts.
+
+Between waves the doors open and the lava drains so you can collect your scrap.
+
 ## Enemies
 
 - **Crawler, husk, drone, brute:** close in and attack.
