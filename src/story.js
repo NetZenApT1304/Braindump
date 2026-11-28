@@ -57,10 +57,18 @@ function buildAtlas() {
     g.restore();
     cells[name] = { col, row };
   };
-  const center = (g, text, y, font, color) => { g.font = font; g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, CW / 2, y); };
+  // Set a font, shrinking its size until the text fits maxW (so nothing on a sign gets cut off)
+  const fit = (g, text, font, maxW) => {
+    let size = parseInt(font.match(/(\d+)px/)[1], 10);
+    g.font = font;
+    while (g.measureText(text).width > maxW && size > 8) { size -= 2; g.font = font.replace(/\d+px/, size + 'px'); }
+  };
+  const center = (g, text, y, font, color, maxW = CW - 48) => { fit(g, text, font, maxW); g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, CW / 2, y); };
+  const left = (g, text, x, y, font, color, maxW) => { fit(g, text, font, maxW); g.fillStyle = color; g.textAlign = 'left'; g.fillText(text, x, y); };
   const grime = (g, w, h, k = 400) => { for (let i = 0; i < k; i++) { g.fillStyle = `rgba(20,10,6,${Math.random() * 0.25})`; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 6, 2 + Math.random() * 6); } };
   const scrawl = (g, text, size, color) => {
-    g.font = `bold italic ${size}px Impact, 'Arial Black', sans-serif`;
+    fit(g, text, `bold italic ${size}px Impact, 'Arial Black', sans-serif`, CW - 60);
+    size = parseInt(g.font.match(/(\d+)px/)[1], 10);
     g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
     let x = CW / 2 - g.measureText(text).width / 2;
     g.textAlign = 'left';
@@ -70,8 +78,12 @@ function buildAtlas() {
   const stencil = (g, text, arrow) => {
     g.fillStyle = '#1a1210'; g.fillRect(0, 0, CW, CH);
     g.fillStyle = '#d8a020'; g.fillRect(10, 10, CW - 20, 14); g.fillRect(10, CH - 24, CW - 20, 14);
-    center(g, text, CH / 2, 'bold 76px Impact, sans-serif', '#d8a020');
-    if (arrow) { g.font = 'bold 60px sans-serif'; g.fillText(arrow, CW - 50, CH / 2); }
+    if (arrow) {
+      center(g, text, CH / 2, 'bold 76px Impact, sans-serif', '#d8a020', CW - 150);
+      g.font = 'bold 60px sans-serif'; g.textAlign = 'center'; g.fillText(arrow, CW - 48, CH / 2);
+    } else {
+      center(g, text, CH / 2, 'bold 76px Impact, sans-serif', '#d8a020');
+    }
     grime(g, CW, CH);
   };
 
@@ -79,9 +91,10 @@ function buildAtlas() {
     g.fillStyle = '#5a0e08'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#ffd8a0'; g.lineWidth = 8; g.beginPath(); g.arc(90, h / 2, 60, 0, Math.PI * 2); g.stroke();
     g.fillStyle = '#ffd8a0'; g.beginPath(); g.arc(90, h / 2, 22, 0, Math.PI * 2); g.fill();
-    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#ffd8a0';
-    g.font = 'bold 40px Impact, sans-serif'; g.fillText('YOUR VALUE IS', 180, h / 2 - 34); g.fillText('BEING CALCULATED', 180, h / 2 + 18);
-    g.font = '18px monospace'; g.fillText('THE LEDGER  /  TITHE RECLAMATION WORKS', 180, h / 2 + 66);
+    g.textBaseline = 'middle';
+    left(g, 'YOUR VALUE IS', 175, h / 2 - 34, 'bold 40px Impact, sans-serif', '#ffd8a0', w - 195);
+    left(g, 'BEING CALCULATED', 175, h / 2 + 18, 'bold 40px Impact, sans-serif', '#ffd8a0', w - 195);
+    left(g, 'THE LEDGER  /  TITHE RECLAMATION WORKS', 175, h / 2 + 66, '18px monospace', '#ffd8a0', w - 195);
     grime(g, w, h, 600);
   });
   cell('debt', (g, w, h) => {
@@ -102,26 +115,30 @@ function buildAtlas() {
     g.fillStyle = '#1a1210'; g.beginPath(); g.moveTo(80, 40); g.lineTo(140, 200); g.lineTo(20, 200); g.closePath(); g.fill();
     center(g, '!', 0, 'bold 1px sans-serif', '#d8a020');
     g.fillStyle = '#d8a020'; g.font = 'bold 90px sans-serif'; g.textAlign = 'center'; g.fillText('!', 80, 175);
-    g.fillStyle = '#1a1210'; g.textAlign = 'left'; g.font = 'bold 52px Impact, sans-serif'; g.fillText('MOLTEN METAL', 170, 110);
-    g.font = 'bold 30px Impact, sans-serif'; g.fillText('KEEP BACK', 170, 160);
+    g.textBaseline = 'alphabetic';
+    left(g, 'MOLTEN METAL', 165, 110, 'bold 52px Impact, sans-serif', '#1a1210', w - 185);
+    left(g, 'KEEP BACK', 165, 160, 'bold 30px Impact, sans-serif', '#1a1210', w - 185);
     grime(g, w, h);
   });
   cell('quota', (g, w, h) => {
     g.fillStyle = '#101614'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#3a4a40'; g.lineWidth = 6; g.strokeRect(6, 6, w - 12, h - 12);
-    g.textAlign = 'left'; g.textBaseline = 'top'; g.fillStyle = '#e8e4d0';
-    g.font = 'bold 34px monospace'; g.fillText('DAILY QUOTA', 30, 22);
-    g.font = '26px monospace';
-    g.fillText('ASSETS RECOVERED  4,102', 30, 92);
-    g.fillText('BALANCE OUTSTANDING  ∞', 30, 132);
-    g.fillStyle = '#ff6a40'; g.fillText('UNITS REMAINING  1', 30, 172);
+    g.textBaseline = 'top';
+    left(g, 'DAILY QUOTA', 30, 22, 'bold 34px monospace', '#e8e4d0', w - 60);
+    left(g, 'ASSETS RECOVERED  4,102', 30, 92, '26px monospace', '#e8e4d0', w - 60);
+    left(g, 'BALANCE OUTSTANDING  ∞', 30, 132, '26px monospace', '#e8e4d0', w - 60);
+    left(g, 'UNITS REMAINING  1', 30, 172, '26px monospace', '#ff6a40', w - 60);
   });
   cell('tally', (g, w, h) => {
     g.strokeStyle = 'rgba(220,210,190,0.85)'; g.lineWidth = 4;
     let x = 20, y = 30;
-    for (let k = 0; k < 52; k++) {
-      for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(x + i * 9, y); g.lineTo(x + i * 9 + 2, y + 40); g.stroke(); }
-      g.beginPath(); g.moveTo(x - 4, y + 32); g.lineTo(x + 34, y + 6); g.stroke();
+    // full rows only, leaving the bottom-right corner clear for the day count
+    while (y + 40 < h - 12) {
+      const lastRow = y + 52 + 40 >= h - 12;
+      if (!(lastRow && x > w - 140)) {
+        for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(x + i * 9, y); g.lineTo(x + i * 9 + 2, y + 40); g.stroke(); }
+        g.beginPath(); g.moveTo(x - 4, y + 32); g.lineTo(x + 34, y + 6); g.stroke();
+      }
       x += 46; if (x > w - 50) { x = 20; y += 52; }
     }
     g.fillStyle = 'rgba(220,210,190,0.9)'; g.font = 'bold 28px Impact, sans-serif'; g.fillText('260', w - 80, h - 24);
