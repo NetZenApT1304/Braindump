@@ -22,7 +22,7 @@ Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 | Press terminal or shop buttons | Point at the button and pull the trigger |
 | Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
 | Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
-| Sell scrap | Type its code on the keypad and press ENT, then drop or throw it into the hopper |
+| Sell scrap | Type its code on the keypad and press ENT, then drop or throw it into the hopper. The hatch only opens for scrap whose barcode you have entered; anything else bounces off |
 | Teleport | Push the thumbstick forward, aim, release |
 | Turn | Flick the thumbstick left or right |
 

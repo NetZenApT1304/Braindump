@@ -391,6 +391,21 @@ const hopperGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
 const hopperGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.48).rotateX(-Math.PI / 2), hopperGlowMat);
 hopperGlow.position.y = 0.85;
 hopper.add(hopperGlow);
+// Sliding hatch: stays shut unless you bring scrap whose barcode is logged
+const HATCH_Y = 1.0;
+const hatch = { open: 0, doors: [] };
+const hatchMat = new THREE.MeshStandardMaterial({ color: 0x5a4a40, roughness: 0.5, metalness: 0.8 });
+for (const side of [-1, 1]) {
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.025, 0.5), hatchMat);
+  door.position.set(side * 0.125, HATCH_Y, 0);
+  door.userData.side = side;
+  hopper.add(door);
+  hatch.doors.push(door);
+}
+const lampMat = new THREE.MeshBasicMaterial({ color: 0xff1a0a });
+const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), lampMat);
+lamp.position.set(0, 1.25, 0.3);
+hopper.add(lamp);
 const hopperSign = art.makeScreen(0.5, 0.14, 256, 72);
 {
   const g = hopperSign.ctx;
@@ -759,7 +774,8 @@ function removeScrap(s) {
 }
 
 function feedHopper(s) {
-  if (s.logged) {
+  if (!s.logged || hatch.open < 0.3) { rejectScrap(s); return; }
+  {
     const value = Math.round(s.value * ledger.payout());
     G.credits += value;
     s.feeding = 0.4; // sink-in animation, then removed
@@ -769,19 +785,27 @@ function feedHopper(s) {
     setTermMessage(`+${value} CR`, '#6aff8a');
     ledger.observe('sold', { value });
     drawShop();
-  } else {
-    // Spit it back out toward the middle of the room
-    s.mesh.position.set(HOPPER.x, 1.2, HOPPER.z);
-    s.vel.set(-HOPPER.x, 3, -HOPPER.z).normalize().multiplyScalar(3);
-    s.vel.y = 3;
-    s.spin.set(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4);
-    s.flying = true;
-    s.ejected = 0.6; // can't fall straight back in
-    tone(120, 0.4, 0.2, 'sawtooth', 60);
-    hopperGlowMat.color.setHex(0xff1a0a);
-    setTermMessage('REJECTED: LOG IT FIRST', '#ff5a3a');
-    ledger.observe('rejected');
   }
+}
+
+// Unscanned scrap can't go in: it clanks off the closed hatch and slides off
+function rejectScrap(s) {
+  const p = s.mesh.position;
+  p.y = Math.max(p.y, HATCH_Y + 0.04);
+  s.vel.set(-HOPPER.x, 0, -HOPPER.z).normalize().multiplyScalar(0.9);
+  s.vel.y = 1.2;
+  s.spin.set(Math.random() * 6 - 3, Math.random() * 6 - 3, Math.random() * 6 - 3);
+  s.flying = true;
+  s.rest = 0;
+  noise(2500, 0.08, 0.2); // clank
+  const now = clock.elapsedTime;
+  if (now - (s.rejectedAt ?? -9) < 2) return; // don't nag on every bounce
+  s.rejectedAt = now;
+  if (s.logged) return; // logged scrap just arrived before the hatch finished opening
+  tone(120, 0.4, 0.2, 'sawtooth', 60);
+  lampMat.color.setHex(0xffffff);
+  setTermMessage('ENTER ITS BARCODE FIRST', '#ff5a3a');
+  ledger.observe('rejected');
 }
 
 const handWorld = new THREE.Vector3();
@@ -819,6 +843,15 @@ function updateScraps(dt) {
     s.mesh.position.y += Math.sin(s.t * 2) * dt * 0.05;
   }
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
+
+  // Open the hatch when logged scrap comes near it, shut it otherwise
+  const wantOpen = G.scraps.some(sc => sc.logged && sc.feeding <= 0 &&
+    Math.hypot(sc.mesh.getWorldPosition(handWorld).x - HOPPER.x, handWorld.z - HOPPER.z) < 2.5);
+  const before = hatch.open;
+  hatch.open = THREE.MathUtils.clamp(hatch.open + (wantOpen ? 5 : -3) * dt, 0, 1);
+  if ((before === 0 && hatch.open > 0) || (before === 1 && hatch.open < 1)) noise(400, 0.25, 0.1);
+  for (const d of hatch.doors) d.position.x = d.userData.side * (0.125 + hatch.open * 0.25);
+  lampMat.color.lerp(tmpColor.setHex(hatch.open > 0.3 ? 0x2aff5a : 0xff1a0a), Math.min(1, dt * 4));
 }
 
 // Thrown scrap: gravity, bounces, and lands in the hopper if you aim well
@@ -829,8 +862,11 @@ function flyScrap(s, dt) {
   s.mesh.rotation.x += s.spin.x * dt;
   s.mesh.rotation.y += s.spin.y * dt;
   s.mesh.rotation.z += s.spin.z * dt;
-  s.ejected = Math.max(0, (s.ejected ?? 0) - dt);
-  if (!s.ejected && inHopper(p)) { s.flying = false; feedHopper(s); return; }
+  // Reaching the hatch: logged scrap drops through, anything else bounces off
+  if (Math.abs(p.x - HOPPER.x) < 0.27 && Math.abs(p.z - HOPPER.z) < 0.27 && p.y < HATCH_Y + 0.03 && p.y > HATCH_Y - 0.3) {
+    if (s.logged && hatch.open > 0.3) { s.flying = false; feedHopper(s); return; }
+    rejectScrap(s);
+  }
   // Bounce off the hopper's outside walls instead of passing through them
   const hx = p.x - HOPPER.x, hz = p.z - HOPPER.z;
   if (p.y < 1.0 && Math.abs(hx) < 0.33 && Math.abs(hz) < 0.33) {
