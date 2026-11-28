@@ -195,7 +195,11 @@ export function buildMap(scene) {
     if (i % 3 === 0) put(box(0.12, 0.4, 0.5), M.metal, Math.sin(a) * 10.4, 4.3, Math.cos(a) * 10.4, a); // brackets
   }
   // Pipes running round the wall above the catwalk
-  for (const [y, r] of [[7.2, 0.2], [7.7, 0.12], [9.5, 0.28]]) put(new THREE.TorusGeometry(HUB_R - 0.25, r, 6, 64).rotateX(Math.PI / 2), M.rust, 0, y, 0);
+  // (they stop either side of the Ledger's screen housing on the north wall)
+  const PIPE_GAP = 0.4, PIPE_START = (3 * Math.PI) / 2 + PIPE_GAP;
+  for (const [y, r] of [[7.2, 0.2], [7.7, 0.12], [9.5, 0.28]]) {
+    put(new THREE.TorusGeometry(HUB_R - 0.25, r, 6, 60, Math.PI * 2 - PIPE_GAP * 2).rotateX(Math.PI / 2).rotateY(-PIPE_START), M.rust, 0, y, 0);
+  }
   // Hanging chains with hooks
   for (let i = 0; i < 12; i++) {
     const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6.5, len = 3 + Math.random() * 5;

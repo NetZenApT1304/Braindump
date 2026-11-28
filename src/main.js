@@ -185,7 +185,7 @@ scene.add(embers);
 // The Ledger's body: a giant eye and a wall screen
 // =====================================================================
 const eye = new THREE.Group();
-eye.position.set(0, 10.2, -10.6); // above the catwalk and the screen
+eye.position.set(0, 11.0, -10.6); // above the wall-mounted screen
 scene.add(eye);
 const eyeShell = new THREE.Mesh(new THREE.SphereGeometry(1.5, 32, 20), darkMetal);
 eye.add(eyeShell);
@@ -208,8 +208,26 @@ scene.add(eyeTarget);
 const MOOD_COLORS = { anger: '#ff1a0a', amusement: '#ff7a1a', curiosity: '#ffd23a', boredom: '#8a7a9a' };
 
 const ledgerScreen = art.makeScreen(7.5, 2.5, 1024, 342);
-ledgerScreen.mesh.position.set(0, 6.4, -10.0); // clear of the catwalk below
+// Built into the north wall, high enough that the catwalk railing never blocks it from the floor
+ledgerScreen.mesh.position.set(0, 7.65, -11.3);
 scene.add(ledgerScreen.mesh);
+{
+  const housing = new THREE.Group();
+  housing.position.set(0, 7.65, -11.65);
+  scene.add(housing);
+  const frameMat = art.lit({ color: 0x2a201c });
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0x8a1a08 });
+  const part = (w, h, d, x, y, z, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); housing.add(b); };
+  part(8.1, 2.9, 0.6, 0, 0, -0.05, frameMat);           // recessed housing
+  part(8.3, 0.18, 0.75, 0, 1.5, 0.05, frameMat);        // top lip
+  part(8.3, 0.25, 0.85, 0, -1.55, 0.08, frameMat);      // bottom ledge
+  part(7.7, 0.04, 0.05, 0, -1.33, 0.33, trimMat);       // glowing trim under the screen
+  for (const s of [-1, 1]) {
+    part(0.25, 3.1, 0.8, s * 4.05, 0, 0.05, frameMat);  // side pillars
+    part(0.04, 2.6, 0.05, s * 3.86, 0, 0.33, trimMat);  // side trim
+    part(0.12, 2.2, 0.12, s * 3.2, 2.6, 0.1, frameMat); // cables up to the eye
+  }
+}
 
 const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };
 function speak(text) {
