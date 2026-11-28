@@ -116,6 +116,14 @@ function crawlerTemplate() {
     const mand = r.bone(s > 0 ? 'mandL' : 'mandR', head, s * 0.045, -0.03, 0.11);
     r.add(mand, geo.cone(0.022, 0.13), C.bone, { rot: [Math.PI / 2, 0, 0], at: [0, 0, 0.06] });
   }
+  // segmented whip tail with a glowing stinger
+  let tp = abd;
+  [[0, 0.05, -0.34, 0.032], [0, 0, -0.12, 0.026], [0, 0, -0.11, 0.02]].forEach(([x, y, z, rad], i) => {
+    tp = r.bone('tail' + i, tp, x, y, z, i === 0 ? -0.35 : -0.25, 0, 0);
+    r.add(tp, geo.cap(rad, 0.08), i % 2 ? C.flesh : C.metal, { rot: [Math.PI / 2, 0, 0], at: [0, 0, -0.06] });
+  });
+  r.add(tp, geo.cone(0.022, 0.1), C.bone, { rot: [-Math.PI / 2, 0, 0], at: [0, 0, -0.15] });
+  r.add(tp, geo.sph(0.022), C.ember, { at: [0, 0, -0.12], glow: true });
   for (const side of [1, -1]) for (let k = 0; k < 3; k++) {
     spiderLeg(r, thorax, `leg${side > 0 ? 'R' : 'L'}${k}`, side, side * 0.13, 0, 0.14 - k * 0.12, 0.5 - k * 0.5, { l2: 0.4 });
   }
@@ -140,6 +148,14 @@ function crawlerAnimate(e, dt, b, cam) {
   b.head.rotation.y = Math.sin(e.t * 1.9) * 0.15 + Math.sin(e.t * 13) * 0.03;
   const m = frantic ? 0.35 + Math.sin(e.t * 25) * 0.25 : 0.12 + Math.sin(e.t * 6) * 0.08;
   b.mandL.rotation.y = m; b.mandR.rotation.y = -m;
+  // the tail sways and curls (whips faster when it's agitated)
+  const ts = frantic ? 6 : 2;
+  b.tail0.rotation.y = Math.sin(e.t * ts) * 0.35;
+  b.tail0.rotation.x = -0.35 + Math.sin(e.t * ts * 0.7) * 0.15;
+  b.tail1.rotation.y = Math.sin(e.t * ts + 0.8) * 0.4;
+  b.tail1.rotation.x = -0.25 + Math.sin(e.t * ts * 0.7 + 0.6) * 0.2;
+  b.tail2.rotation.y = Math.sin(e.t * ts + 1.6) * 0.45;
+  b.tail2.rotation.x = -0.3 + Math.sin(e.t * ts * 0.7 + 1.2) * 0.25;
 }
 
 // ---------------------------------------------------------------- HUMANOIDS (husk, brute, the auditor)
@@ -305,88 +321,124 @@ function droneAnimate(e, dt, b, cam) {
   }
 }
 
-// ---------------------------------------------------------------- SPITTER
+// ---------------------------------------------------------------- SPITTER: knuckle-walking beast with a huge glowing sac
 function spitterTemplate() {
   const r = new Rig();
-  const body = r.bone('body', r.root, 0, 0.5, 0);
-  r.add(body, geo.sph(0.26, 0.2, 0.3), C.flesh);
-  r.add(body, geo.sph(0.2, 0.08, 0.22), C.metal, { at: [0, 0.14, -0.02] });
-  for (let i = 0; i < 4; i++) r.add(body, geo.cone(0.025, 0.09), C.bone, { at: [0, 0.22, 0.12 - i * 0.08], rot: [-0.4, 0, 0] });
-  r.add(body, geo.sph(0.2, 0.12, 0.24), C.sinew, { at: [0, -0.08, 0.02] });
-  const sac = r.bone('sac', body, 0, 0.2, -0.16);
-  r.add(sac, geo.sph(0.22, 0.24, 0.22), C.ember, { glow: true });
-  for (let i = 0; i < 3; i++) r.add(sac, geo.tor(0.21, 0.01, Math.PI * 1.2, 3, 10), C.flesh, { rot: [i * 1.1, i * 0.9, 0.3] });
-  const head = r.bone('head', body, 0, 0.04, 0.3);
+  const body = r.bone('body', r.root, 0, 0.64, 0, 0.35, 0, 0);        // leans forward
+  r.add(body, geo.sph(0.27, 0.24, 0.32), C.flesh);
+  r.add(body, geo.sph(0.22, 0.12, 0.26), C.sinew, { at: [0, -0.1, 0.05] });
+  for (let i = 0; i < 3; i++) r.add(body, geo.box(0.38, 0.03, 0.06), C.metal, { at: [0, 0.2 - i * 0.03, 0.14 - i * 0.1], rot: [0.25, 0, 0] });
+  const sac = r.bone('sac', body, 0, 0.27, -0.12);
+  r.add(sac, geo.sph(0.3, 0.33, 0.3), C.ember, { glow: true });
+  for (let i = 0; i < 4; i++) r.add(sac, geo.tor(0.29, 0.013, Math.PI * 1.3, 3, 12), C.flesh, { rot: [i * 0.8, i * 1.1, 0.4] });
+  r.add(sac, geo.cyl(0.06, 0.09, 0.14), C.sinew, { at: [0, -0.29, 0.04] });
+  const neck = r.bone('neck', body, 0, 0.12, 0.3, -0.5, 0, 0);
+  r.add(neck, geo.cap(0.075, 0.16), C.sinew, { rot: [Math.PI / 2, 0, 0], at: [0, 0, 0.11] });
+  const head = r.bone('head', neck, 0, 0, 0.25);
   r.add(head, geo.sph(0.13, 0.1, 0.15), C.flesh, { at: [0, 0, 0.05] });
-  r.add(head, geo.sph(0.1, 0.05, 0.1), C.metal, { at: [0, 0.07, 0.03] });
-  for (const [x, y] of [[-0.05, 0.06], [0.05, 0.06], [0, 0.08]]) r.add(head, geo.sph(0.02), C.eye, { at: [x, y, 0.16], glow: true });
-  const jaw = r.bone('jaw', head, 0, -0.05, 0.08);
-  r.add(jaw, geo.box(0.12, 0.03, 0.12), C.bone, { at: [0, -0.01, 0.04] });
-  for (const x of [-0.04, 0.04]) r.add(jaw, geo.cone(0.012, 0.05), C.bone, { at: [x, 0.02, 0.09] });
-  for (const side of [1, -1]) for (const z of [0.18, -0.18]) {
-    spiderLeg(r, body, `leg${side > 0 ? 'R' : 'L'}${z > 0 ? 0 : 1}`, side, side * 0.2, -0.05, z, z > 0 ? 0.35 : -0.35,
-      { up: 0.4, bend: 1.65, l1: 0.3, l2: 0.48, r1: 0.04, r2: 0.034, c1: C.flesh, c2: C.metal });
+  r.add(head, geo.sph(0.11, 0.05, 0.11), C.metal, { at: [0, 0.07, 0.02] });
+  for (const [x, y, z] of [[-0.06, 0.05, 0.14], [0.06, 0.05, 0.14], [-0.1, 0.03, 0.08], [0.1, 0.03, 0.08]]) r.add(head, geo.sph(0.018), C.eye, { at: [x, y, z], glow: true });
+  r.add(head, geo.cyl(0.035, 0.05, 0.08), C.sinew, { rot: [Math.PI / 2, 0, 0], at: [0, -0.02, 0.19] });
+  r.add(head, geo.sph(0.03), C.ember, { at: [0, -0.02, 0.22], glow: true });   // glow in its throat
+  const jaw = r.bone('jaw', head, 0, -0.06, 0.08);
+  r.add(jaw, geo.box(0.14, 0.035, 0.13), C.bone, { at: [0, -0.01, 0.04] });
+  for (const x of [-0.05, 0.05]) r.add(jaw, geo.cone(0.014, 0.055), C.bone, { at: [x, 0.02, 0.1] });
+  for (const s of [1, -1]) {
+    const n = s > 0 ? 'L' : 'R';
+    // thick front arms it walks on
+    const sh = r.bone('sh' + n, body, s * 0.25, -0.02, 0.18, -0.35, 0, s * 0.1);
+    r.add(sh, geo.sph(0.1, 0.08, 0.1), C.metal, { at: [0, 0.02, 0] });
+    r.add(sh, geo.cap(0.065, 0.22), C.flesh, { at: [0, -0.16, 0] });
+    const el = r.bone('el' + n, sh, 0, -0.3, 0, 0.8, 0, 0);
+    r.add(el, geo.cap(0.058, 0.22), C.sinew, { at: [0, -0.15, 0] });
+    r.add(el, geo.sph(0.09, 0.075, 0.1), C.metal, { at: [0, -0.3, 0.02] });
+    for (const dx of [-0.04, 0, 0.04]) r.add(el, geo.cone(0.014, 0.06), C.bone, { at: [dx, -0.32, 0.1], rot: [Math.PI / 2, 0, 0] });
+    // short hind legs
+    const hip = r.bone('hip' + n, body, s * 0.17, -0.16, -0.2, -0.35, 0, 0);
+    r.add(hip, geo.cap(0.06, 0.2), C.flesh, { at: [0, -0.15, 0] });
+    const knee = r.bone('knee' + n, hip, 0, -0.32, 0, 0.7, 0, 0);
+    r.add(knee, geo.cap(0.045, 0.2), C.sinew, { at: [0, -0.15, 0] });
+    r.add(knee, geo.box(0.08, 0.04, 0.14), C.dark, { at: [0, -0.3, 0.04] });
   }
   return r.build();
 }
 function spitterAnimate(e, dt, b, cam) {
-  const moving = e.moveSpeed > 0.05;
-  e.gait = (e.gait ?? 0) + dt * (3 + e.moveSpeed * 6);
-  for (const L of b.legs) {
-    const ph = e.gait + ((L.k + (L.side > 0 ? 0 : 1)) % 2 ? Math.PI : 0);
-    const sw = moving ? Math.sin(ph) : 0, lift = moving ? Math.max(0, Math.cos(ph)) : 0;
-    L.hip.rotation.y = -L.side * L.splay + sw * 0.3;
-    L.hip.rotation.z = L.side * (L.up + lift * 0.3);
-    L.knee.rotation.z = -L.side * (L.bend - lift * 0.2);
-  }
+  const walk = Math.min(1, e.moveSpeed / 0.5);
+  e.gait = (e.gait ?? 0) + dt * (2 + e.moveSpeed * 5);
+  const g = e.gait, sw = Math.sin(g) * walk;
+  b.shL.rotation.x = -0.35 + sw * 0.45; b.shR.rotation.x = -0.35 - sw * 0.45;   // knuckle-walk
+  b.hipL.rotation.x = -0.35 - sw * 0.4; b.hipR.rotation.x = -0.35 + sw * 0.4;
+  b.body.rotation.z = Math.sin(g) * 0.07 * walk;
+  b.body.position.y = 0.64 + Math.abs(Math.cos(g)) * 0.03 * walk;
   const br = Math.sin(e.t * 2.4);
   b.body.scale.set(1 + br * 0.03, 1 + br * 0.05, 1 + br * 0.03);
-  b.body.position.y = 0.5 + (moving ? Math.abs(Math.sin(e.gait)) * 0.02 : 0);
   _v.copy(cam); e.group.worldToLocal(_v);
-  b.head.rotation.y += (THREE.MathUtils.clamp(Math.atan2(_v.x, _v.z), -0.7, 0.7) - b.head.rotation.y) * Math.min(1, dt * 5);
-  const open = e.fireT !== undefined && e.fireT < 0.45 ? 0.6 : 0.08 + Math.sin(e.t * 3) * 0.05;
+  b.neck.rotation.y += (THREE.MathUtils.clamp(Math.atan2(_v.x, _v.z), -0.6, 0.6) - b.neck.rotation.y) * Math.min(1, dt * 5);
+  const open = e.fireT !== undefined && e.fireT < 0.45 ? 0.7 : 0.08 + Math.sin(e.t * 3) * 0.05;
   b.jaw.rotation.x += (open - b.jaw.rotation.x) * Math.min(1, dt * 12);
 }
 
-// ---------------------------------------------------------------- SCAVENGER (thief)
+// ---------------------------------------------------------------- SCAVENGER: tall bird-like two-legged scuttler with a basket
 function thiefTemplate() {
   const r = new Rig();
-  const body = r.bone('body', r.root, 0, 0.33, 0);
-  r.add(body, geo.cap(0.06, 0.28), C.metal, { rot: [Math.PI / 2, 0, 0] });
-  r.add(body, geo.sph(0.07), C.sinew, { at: [0, -0.02, -0.06] });
-  r.add(body, geo.tor(0.12, 0.014, Math.PI * 2, 4, 16), C.gold, { rot: [Math.PI / 2, 0, 0], at: [0, 0.12, -0.05], glow: true });
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    r.add(body, geo.cyl(0.006, 0.006, 0.12), C.wire, { at: [Math.cos(a) * 0.08, 0.07, -0.05 + Math.sin(a) * 0.08] });
-  }
-  const head = r.bone('head', body, 0, 0.02, 0.2);
-  r.add(head, geo.sph(0.06, 0.05, 0.08), C.metal, { at: [0, 0, 0.03] });
+  const pelvis = r.bone('pelvis', r.root, 0, 0.6, 0);
+  r.add(pelvis, geo.sph(0.1, 0.08, 0.12), C.metal);
+  r.add(pelvis, geo.cone(0.035, 0.32), C.dark, { rot: [-2.0, 0, 0], at: [0, 0.03, -0.18] });   // tail spike
+  const chest = r.bone('chest', pelvis, 0, 0.05, 0.04, 0.9, 0, 0);                              // hunched forward
+  r.add(chest, geo.cap(0.08, 0.2), C.pale, { at: [0, 0.16, 0] });
+  for (let i = 0; i < 3; i++) r.add(chest, geo.tor(0.085, 0.01, Math.PI * 2, 3, 12), C.metal, { rot: [Math.PI / 2, 0, 0], at: [0, 0.08 + i * 0.08, 0] });
+  r.bone('carry', chest, 0, 0.2, -0.17);
+  r.add(chest, geo.tor(0.14, 0.016, Math.PI * 2, 4, 16), C.gold, { rot: [0, 0, 0], at: [0, 0.2, -0.17], glow: true }); // basket rim
+  r.add(chest, geo.sph(0.12, 0.1, 0.06), C.dark, { at: [0, 0.16, -0.19] });                                      // sack
+  const neck = r.bone('neck', chest, 0, 0.3, 0.02, -1.1, 0, 0);
+  r.add(neck, geo.cap(0.03, 0.2), C.sinew, { at: [0, 0.13, 0] });
+  const head = r.bone('head', neck, 0, 0.27, 0, 0.3, 0, 0);
+  r.add(head, geo.sph(0.07, 0.06, 0.08), C.metal);
+  r.add(head, geo.cone(0.05, 0.2), C.metal, { rot: [Math.PI / 2, 0, 0], at: [0, -0.01, 0.13] });             // long snout
+  r.add(head, geo.sph(0.038), C.gold, { at: [0, 0.035, 0.05], glow: true });                                 // lantern eye
   for (const s of [-1, 1]) {
-    r.add(head, geo.sph(0.024), C.eye, { at: [s * 0.032, 0.03, 0.08], glow: true });
-    r.add(head, geo.cyl(0.004, 0.004, 0.16), C.wire, { at: [s * 0.04, 0.09, 0.0], rot: [-0.5, 0, -s * 0.4] });
-    r.add(head, geo.sph(0.012), C.gold, { at: [s * 0.072, 0.16, -0.04], glow: true });
+    r.add(head, geo.cyl(0.004, 0.004, 0.18), C.wire, { at: [s * 0.04, 0.1, -0.03], rot: [-0.6, 0, -s * 0.35] });
+    r.add(head, geo.sph(0.012), C.gold, { at: [s * 0.07, 0.18, -0.08], glow: true });
   }
-  r.bone('carry', body, 0, 0.14, -0.05);
-  for (const side of [1, -1]) for (const z of [0.1, -0.1]) {
-    spiderLeg(r, body, `leg${side > 0 ? 'R' : 'L'}${z > 0 ? 0 : 1}`, side, side * 0.06, 0, z, z > 0 ? 0.45 : -0.45,
-      { up: 0.7, bend: 1.9, l1: 0.3, l2: 0.5, r1: 0.016, r2: 0.014, c1: C.metal, c2: C.dark });
+  for (const s of [1, -1]) {
+    const n = s > 0 ? 'L' : 'R';
+    // long spindly grabber arms
+    const sh = r.bone('sh' + n, chest, s * 0.1, 0.24, 0.03, -0.9, 0, s * 0.2);
+    r.add(sh, geo.cap(0.02, 0.2), C.pale, { at: [0, -0.13, 0] });
+    const el = r.bone('el' + n, sh, 0, -0.26, 0, -0.8, 0, 0);
+    r.add(el, geo.cap(0.017, 0.2), C.dark, { at: [0, -0.13, 0] });
+    for (const dx of [-0.02, 0, 0.02]) r.add(el, geo.cone(0.008, 0.07), C.bone, { at: [dx, -0.29, 0], rot: [Math.PI, 0, 0] });
+    // backward-bending bird legs
+    const hip = r.bone('hip' + n, pelvis, s * 0.08, -0.03, 0, -0.6, 0, 0);
+    r.add(hip, geo.cap(0.036, 0.22), C.pale, { at: [0, -0.15, 0] });
+    const knee = r.bone('knee' + n, hip, 0, -0.3, 0, 1.5, 0, 0);
+    r.add(knee, geo.sph(0.03), C.metal);
+    r.add(knee, geo.cap(0.025, 0.32), C.dark, { at: [0, -0.2, 0] });
+    const ankle = r.bone('ankle' + n, knee, 0, -0.4, 0, -0.9, 0, 0);
+    for (const dx of [-0.03, 0, 0.03]) r.add(ankle, geo.cone(0.012, 0.09), C.bone, { at: [dx, -0.03, 0.05], rot: [Math.PI / 2 + 0.3, 0, dx * 4] });
+    r.add(ankle, geo.cone(0.01, 0.05), C.bone, { at: [0, -0.02, -0.03], rot: [-Math.PI / 2, 0, 0] });
   }
   return r.build();
 }
-
 function thiefAnimate(e, dt, b) {
-  const moving = e.moveSpeed > 0.05;
-  e.gait = (e.gait ?? 0) + dt * (5 + e.moveSpeed * 8);
-  for (const L of b.legs) {
-    const ph = e.gait + ((L.k + (L.side > 0 ? 0 : 1)) % 2 ? Math.PI : 0);
-    const sw = moving ? Math.sin(ph) : 0, lift = moving ? Math.max(0, Math.cos(ph)) : 0;
-    L.hip.rotation.y = -L.side * L.splay + sw * 0.45;
-    L.hip.rotation.z = L.side * (L.up + lift * 0.3);
-    L.knee.rotation.z = -L.side * (L.bend - lift * 0.25);
+  const walk = Math.min(1, e.moveSpeed / 0.8);
+  e.gait = (e.gait ?? 0) + dt * (3 + e.moveSpeed * 6);
+  const g = e.gait, sw = Math.sin(g) * walk;
+  b.hipL.rotation.x = -0.6 + sw * 0.5; b.hipR.rotation.x = -0.6 - sw * 0.5;
+  b.kneeL.rotation.x = 1.5 + Math.max(0, Math.sin(g + Math.PI / 2)) * 0.45 * walk;
+  b.kneeR.rotation.x = 1.5 + Math.max(0, Math.sin(g - Math.PI / 2)) * 0.45 * walk;
+  b.pelvis.position.y = 0.6 + Math.abs(Math.cos(g)) * 0.03 * walk;
+  b.neck.rotation.x = -1.1 + Math.sin(g * 2) * 0.15 * walk;           // pecking head bob
+  b.head.rotation.y = Math.sin(e.t * 3.1) * 0.5;                      // always looking for scrap
+  if (e.carrying) {                                                    // clutching its loot
+    b.shL.rotation.x = b.shR.rotation.x = -2.3;
+    b.elL.rotation.x = b.elR.rotation.x = -1.2;
+  } else {
+    b.shL.rotation.x = -0.9 + Math.sin(e.t * 4) * 0.25;
+    b.shR.rotation.x = -0.9 + Math.sin(e.t * 4 + 2) * 0.25;
+    b.elL.rotation.x = -0.8 + Math.sin(e.t * 5) * 0.3;
+    b.elR.rotation.x = -0.8 + Math.sin(e.t * 5 + 1.5) * 0.3;
   }
-  b.body.position.y = 0.33 + (moving ? Math.abs(Math.sin(e.gait)) * 0.03 : Math.sin(e.t * 2) * 0.01);
-  b.head.rotation.y = Math.sin(e.t * 3.1) * 0.3; // always looking around for scrap
-  b.head.rotation.x = Math.sin(e.t * 2.3) * 0.1;
 }
 
 // ---------------------------------------------------------------- templates, cloning, hitboxes
@@ -419,8 +471,8 @@ export function buildEnemyModel(type) {
   const parts = {};
   let hitbox, extra = [];
   if (type === 'crawler') hitbox = add(new THREE.BoxGeometry(0.8, 0.5, 0.9), group, 0, 0.25, 0);
-  else if (type === 'thief') { hitbox = add(new THREE.BoxGeometry(0.6, 0.5, 0.7), group, 0, 0.3, 0); parts.carry = bones.carry; }
-  else if (type === 'spitter') { hitbox = add(new THREE.BoxGeometry(0.7, 1.0, 0.8), group, 0, 0.6, 0); parts.sac = bones.sac; }
+  else if (type === 'thief') { hitbox = add(new THREE.BoxGeometry(0.5, 1.15, 0.6), group, 0, 0.58, 0); parts.carry = bones.carry; }
+  else if (type === 'spitter') { hitbox = add(new THREE.BoxGeometry(0.8, 1.15, 1.0), group, 0, 0.58, 0.05); parts.sac = bones.sac; }
   else if (type === 'drone') hitbox = add(new THREE.SphereGeometry(0.4, 8, 6), group, 0, 0, 0);
   else {
     hitbox = add(new THREE.BoxGeometry(0.7, 1.9, 0.5), group, 0, 0.95, 0);

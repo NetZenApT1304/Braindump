@@ -46,7 +46,7 @@ const ENEMY_TYPES = {
   husk:    { hp: 5,  speed: 1.25, dps: 14, value: 14, reach: 1.0 },
   drone:   { hp: 3,  speed: 1.8,  dps: 10, value: 12, reach: 1.0, fly: 1.7 },
   brute:   { hp: 16, speed: 0.9,  dps: 28, value: 45, reach: 1.4 },
-  spitter: { hp: 3,  speed: 1.4,  dps: 6,  value: 15, reach: 0.9, ranged: { range: 7, cooldown: 2.8, speed: 5, damage: 12, burst: 1, muzzle: 0.9 } },
+  spitter: { hp: 3,  speed: 1.4,  dps: 6,  value: 15, reach: 0.9, ranged: { range: 7, cooldown: 2.8, speed: 5, damage: 12, burst: 1, muzzle: 0.72 } },
   thief:   { hp: 2,  speed: 3.0,  dps: 4,  value: 10, reach: 0.9, thief: true },
   boss:    { hp: 60, speed: 0.7,  dps: 35, value: 25, reach: 1.9, ranged: { range: 14, cooldown: 3.2, speed: 4.5, damage: 10, burst: 3, muzzle: 1.68 }, boss: true },
 };
