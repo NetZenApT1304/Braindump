@@ -123,6 +123,13 @@ const LINES = {
   reshape_cover_many: ['I have raised walls for you to hide behind. Hiding will not save you.', 'Cover. A gift. Gifts from me are never free.'],
   reshape_cover_few: ['No cover this time. Stand in the open where I can see you.', 'I have lowered the walls. Nowhere to hide.'],
   reshape_flood: ['The furnaces are overflowing. Mind your feet.', 'I am flooding the floor. Molten metal does not negotiate.'],
+  lore_notice: ['My welcome notice. Still accurate. Every word.'],
+  lore_foreman: ['The foreman asked who I serve. I serve the balance. He found out.'],
+  lore_molds: ['Waste nothing. Not even the workforce.'],
+  lore_plate: ['Sentimental. A number is a number. Some numbers are simply closed.'],
+  lore_rook: ['Rook lasted eleven days out there. Then I balanced the account.'],
+  lore_maintenance: ['You are reading my diagnostics. That is private.'],
+  lore_all: ['Now you know everything that happened here. It changes nothing. Get back to work.'],
   stolen: ['Mine now.', 'Finders keepers. That is the oldest law I have.', 'Collected. Not by you.'],
 };
 
@@ -140,7 +147,7 @@ function freshMemory() {
   // Every new Ledger starts with its own random tastes
   for (const n of INTERESTS) interests[n] = 0.3 + Math.random() * 0.4;
   return {
-    sessions: 0, bestWave: 0, deaths: 0, lastDeathWave: 0, scrapSold: 0,
+    sessions: 0, bestWave: 0, deaths: 0, lastDeathWave: 0, scrapSold: 0, logsRead: [],
     shots: 0, hits: 0, interests,
     weaponKills: { pistol: 0, shotgun: 0, rifle: 0 },
   };
@@ -349,6 +356,19 @@ export class Ledger {
     const gold = m.curiosity > 0.5 ? 1 + Math.floor(m.curiosity * 2) : 0;
     if (gold) notes.push('anomaly');
     return { list, speed, gold, notes, boss };
+  }
+
+  // You found one of the logs left around the Works. Returns true the first time.
+  readLog(id, key, total) {
+    const read = this.memory.logsRead ?? (this.memory.logsRead = []);
+    if (read.includes(id)) return false;
+    read.push(id);
+    this.mood.curiosity = clamp(this.mood.curiosity + 0.08);
+    this.mood.anger = clamp(this.mood.anger + 0.04);
+    this.say(key);
+    if (read.length >= total) this.say('lore_all');
+    this.save();
+    return true;
   }
 
   // ---- Wagers ----

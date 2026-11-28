@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as art from './art.js';
+import { buildStory } from './story.js';
 
 const HUB_R = 12;                // wall radius of the pit
 const HUB_WALK = 11.4;           // how far from the centre you can stand
@@ -392,7 +393,7 @@ export function buildMap(scene) {
   wallBetween(Y.x1, Y.z0, Y.x1, Y.z1, WALL_H, 0.6, M.fence);
   wallBetween(Y.x0, Y.z1, Y.x1, Y.z1, WALL_H, 0.6, M.fence);
   // Scrap piles (cover)
-  for (const [x, z] of [[26, 6], [34.5, 6.5], [34.5, -3.5], [31.5, 4.2], [24.6, -6.4]]) {
+  for (const [x, z] of [[26, 6], [34.5, 6.5], [34.5, -3.5], [31.5, 4.2], [26.2, -3.8]]) {
     for (let i = 0; i < 11; i++) {
       const a = Math.random() * Math.PI * 2, d = Math.random() * 0.9;
       const w = 0.4 + Math.random() * 0.8, h = 0.2 + Math.random() * 0.7;
@@ -531,6 +532,9 @@ export function buildMap(scene) {
   const yardLight = new THREE.PointLight(0xffc070, 16, 22, 1);
   yardLight.position.set(30, 6.5, 0);
   scene.add(yardLight);
+
+  // ------------------------------------------------------------------ lore: props, signs and readable logs (story.js)
+  const story = buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene });
 
   // ------------------------------------------------------------------ merge the static geometry
   const solids = [];
@@ -754,10 +758,11 @@ export function buildMap(scene) {
     const flicker = Math.random() < 0.04 ? 0.25 : 1;
     M.lamp.color.setRGB(flicker, 0.82 * flicker, 0.5 * flicker);
     foundryLight.intensity = 22 + Math.sin(t * 3) * 4 + flood * 10;
+    story.update(t);
   }
 
   return {
-    gates, solids, doors, barriers,
+    gates, solids, doors, barriers, logs: story.logs,
     isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle,
     nextWaypoint, hazardAt, reshape, calm, update, rayDistance,
     addCircle: (x, z, r) => addCircle(x, z, r, 1.5),

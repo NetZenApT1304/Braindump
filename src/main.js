@@ -1793,8 +1793,9 @@ function showDeathScreen(remark) {
   [
     ['WAVE REACHED', G.wave], ['KILLS', st.kills], ['ACCURACY', `${acc}%`],
     ['SCRAP SOLD', st.sold], ['CREDITS EARNED', st.earned], ['BEST WAVE EVER', ledger.memory.bestWave],
+    ['LOGS FOUND', `${(ledger.memory.logsRead ?? []).length} / ${map.logs.length}`],
   ].forEach(([k, v], i) => {
-    const y = 160 + i * 48;
+    const y = 160 + i * 42;
     g.fillStyle = '#9a6a5a'; g.fillText(k, 120, y);
     g.fillStyle = '#ffd8c0'; g.fillText(String(v), 680, y);
   });
@@ -2317,6 +2318,13 @@ renderer.setAnimationLoop(() => {
 
   wristTimer -= dt; shopTimer -= dt;
   if (wristTimer <= 0) {
+    // Walk up to one of the logs around the Works to read it; the Ledger notices
+    camera.getWorldPosition(camWorld);
+    for (const log of map.logs) {
+      if (Math.hypot(camWorld.x - log.pos.x, camWorld.z - log.pos.z) < 1.5 && ledger.readLog(log.id, log.key, map.logs.length)) {
+        tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120);
+      }
+    }
     const key = `${Math.ceil(G.health)}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
     if (key !== wristKey) { wristKey = key; drawWrist(); drawTerminal(); }
     wristTimer = 0.25;

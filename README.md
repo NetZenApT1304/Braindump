@@ -16,6 +16,12 @@ Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 - **Voice:** it speaks its lines out loud using the headset's built-in speech, pitched down. If the browser has no voices, it falls back to robotic chirps.
 - **Memory:** it remembers you between sessions (stored in the browser), including your best wave and where you died. It greets you accordingly and taunts you on the wave that killed you last time.
 
+## The story
+
+The pit is the **Tithe Reclamation Works**, a debt-labour salvage facility beneath a dead city. Workers paid off what they owed by salvaging scrap, and the Ledger kept their books. When the surface went silent, the Ledger kept counting. With no creditor left, it took the debts for itself and began recovering "assets" from the workers. The husks are workers recast in the Foundry, and every barcode on the scrap is a dead worker's ID number. You are the newest unit.
+
+The story is told through the zones themselves (the foreman's booth, the casting molds, the memorial wall of ID tags, a survivors' camp, propaganda posters and graffiti) and through **6 readable logs**. Walk up to one to read it. The Ledger reacts the first time you read each, remembers which you've found between sessions, and the death screen shows how many you've found.
+
 ## The map
 
 Three zones joined in a loop by corridors, so there's always more than one way round:
