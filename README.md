@@ -34,8 +34,8 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 | Shoot | Right trigger |
 | Drop the magazine | A |
 | Reload a magazine | Squeeze grip on the pouch at your left hip to take a magazine, then push it up into the gun's magazine well |
-| Rack the slide / charging handle | Grab the top rear of the pistol slide (or the rifle's charging handle) with your left hand and pull back |
-| Release a locked-back slide | B (after inserting a loaded magazine) |
+| Rack the slide / charging handle | Grab the top rear of the pistol slide (or the rifle's charging handle) with your left hand and pull back. A green glow shows when your hand is close enough |
+| Quick rack / pump | B: releases a locked slide, racks the pistol or rifle, or pumps the shotgun |
 | Pump the shotgun | Grab the wooden fore-end with your left hand, pull back and push forward. Needed after every shot |
 | Load the shotgun | Take a shell from your hip and push it into the loading port under the receiver, one at a time |
 | Hold a gun two-handed | Grab the rifle's handguard or the shotgun's fore-end: steadier aim, less recoil |

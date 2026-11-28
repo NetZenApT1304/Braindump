@@ -619,7 +619,7 @@ function buildPistol() {
   box(0.026, 0.008, 0.04, 0, -0.052, 0, gunMat, mag);                       // base plate
   return {
     group: g, cycler: slide, cyclerBase: 0, travel: 0.035, mag, magwell: V3(0, -0.13, 0.085),
-    grabs: [['cycle', V3(0, 0.012, 0.075), 0.07]], muzzle: -0.115, boreY: 0.012, ejectZ: 0.02,
+    grabs: [['cycle', V3(0, 0.012, 0.075), 0.13]], muzzle: -0.115, boreY: 0.012, ejectZ: 0.02,
   };
 }
 
@@ -643,7 +643,7 @@ function buildShotgun() {
   box(0.044, 0.08, 0.02, 0, -0.035, 0.475, gunDark, g);                     // butt pad
   return {
     group: g, pump, pumpBase: -0.16, pumpTravel: 0.08, port: V3(0, -0.04, 0.1),
-    grabs: [['pump', V3(0, -0.014, -0.16), 0.1]], muzzle: -0.5, boreY: 0.014, ejectZ: 0.1,
+    grabs: [['pump', V3(0, -0.014, -0.16), 0.15]], muzzle: -0.5, boreY: 0.014, ejectZ: 0.1,
   };
 }
 
@@ -671,7 +671,7 @@ function buildRifle() {
   box(0.028, 0.13, 0.055, 0, 0, 0, gunMat, mag);
   return {
     group: g, cycler: handle, cyclerBase: 0.16, travel: 0.05, mag, magwell: V3(0, -0.15, 0.0),
-    grabs: [['cycle', V3(0, 0.036, 0.165), 0.06], ['handguard', V3(0, 0, -0.18), 0.12]],
+    grabs: [['cycle', V3(0, 0.036, 0.165), 0.11], ['handguard', V3(0, 0, -0.18), 0.14]],
     muzzle: -0.53, boreY: 0.004, ejectZ: 0.04,
   };
 }
@@ -780,6 +780,13 @@ function slideRelease() {
   if (G.weapon === 'shotgun' || !st.locked || !(st.mag > 0)) return;
   chamberFromMag(st);
   cycleSound(false);
+  pulse(rightHand(), 0.5, 40);
+}
+// B: one-button shortcut. Releases a locked slide, racks the pistol/rifle, or pumps the shotgun.
+function rackShortcut() {
+  if (G.weapon === 'shotgun') { pumpBack(); pumpForward(); pulse(rightHand(), 0.5, 40); return; }
+  if (gunState().locked) { slideRelease(); return; }
+  rackBack(); rackForward();
   pulse(rightHand(), 0.5, 40);
 }
 // A: magazine release
@@ -899,22 +906,43 @@ function checkInsert(hand) {
   }
 }
 // Squeeze with the left hand: take ammo from the hip, or grab a part of the gun
-function gunGrab(hand) {
-  if (!renderer.xr.isPresenting || hand === rightHand() || hand.held || hand.item) return false;
+// What the left hand could grab right now: the hip pouch or a part of the gun
+function findGunGrab(hand) {
   hand.grip.getWorldPosition(handWorld);
-  if (handWorld.distanceTo(beltWorld) < 0.18) { giveItem(hand); return true; }
+  if (handWorld.distanceTo(beltWorld) < 0.2) return { kind: 'belt', world: beltWorld.clone().setY(beltWorld.y + 0.08) };
   const m = models[G.weapon], st = gunState();
   localHand.copy(handWorld);
   m.group.worldToLocal(localHand);
   for (const [kind, pt, r] of m.grabs) {
-    const z = pt.z + (kind === 'pump' ? (st.pump ?? 0) : 0);
-    if (localHand.distanceTo(V3(pt.x, pt.y, z)) < r) {
-      hand.gunGrab = { kind, refZ: kind === 'pump' ? localHand.z - (st.pump ?? 0) : localHand.z, racked: false };
-      pulse(hand, 0.3, 20);
-      return true;
-    }
+    const p = V3(pt.x, pt.y, pt.z + (kind === 'pump' ? (st.pump ?? 0) : 0));
+    if (localHand.distanceTo(p) < r) return { kind, z: localHand.z, world: m.group.localToWorld(p) };
   }
-  return false;
+  return null;
+}
+function gunGrab(hand) {
+  if (!renderer.xr.isPresenting || hand === rightHand() || hand.held || hand.item) return false;
+  const found = findGunGrab(hand);
+  if (!found) return false;
+  if (found.kind === 'belt') { giveItem(hand); return true; }
+  const st = gunState();
+  hand.gunGrab = { kind: found.kind, refZ: found.kind === 'pump' ? found.z - (st.pump ?? 0) : found.z, racked: false };
+  pulse(hand, 0.3, 20);
+  return true;
+}
+// A green glow (and a tiny buzz) shows when your left hand is close enough to grab something
+const grabHint = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: art.glowTexture('rgba(110,255,150,0.95)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
+}));
+grabHint.scale.setScalar(0.07);
+grabHint.visible = false;
+scene.add(grabHint);
+function updateGrabHint(lh) {
+  const free = lh && renderer.xr.isPresenting && !lh.gunGrab && !lh.item && !lh.held;
+  const near = free ? findGunGrab(lh) : null;
+  grabHint.visible = !!near;
+  if (near) grabHint.position.copy(near.world);
+  if (near && !lh.nearGrab) pulse(lh, 0.15, 15);
+  if (lh) lh.nearGrab = !!near;
 }
 function gunRelease(hand) {
   if (hand.item) { dropItem(hand); return true; }
@@ -942,12 +970,12 @@ function updateGuns(dt) {
     const gg = lh.gunGrab;
     if (gg.kind === 'cycle') {
       pull = THREE.MathUtils.clamp(localHand.z - gg.refZ, 0, m.travel);
-      if (!gg.racked && pull > m.travel * 0.8) { gg.racked = true; rackBack(); }
-      if (gg.racked && pull < m.travel * 0.3) { gg.racked = false; rackForward(); }
+      if (!gg.racked && pull > m.travel * 0.6) { gg.racked = true; rackBack(); }
+      if (gg.racked && pull < m.travel * 0.35) { gg.racked = false; rackForward(); }
     } else if (gg.kind === 'pump') {
       st.pump = THREE.MathUtils.clamp(localHand.z - gg.refZ, 0, m.pumpTravel);
-      if (!st.pumpBack && st.pump > m.pumpTravel * 0.8) { st.pumpBack = true; pumpBack(); }
-      if (st.pumpBack && st.pump < m.pumpTravel * 0.2) { st.pumpBack = false; pumpForward(); }
+      if (!st.pumpBack && st.pump > m.pumpTravel * 0.55) { st.pumpBack = true; pumpBack(); }
+      if (st.pumpBack && st.pump < m.pumpTravel * 0.3) { st.pumpBack = false; pumpForward(); }
       twoHanded = true;
     } else {
       twoHanded = true;
@@ -972,6 +1000,7 @@ function updateGuns(dt) {
   }
 
   if (lh) checkInsert(lh);
+  updateGrabHint(lh);
   updateBelt();
   updateLoose(dt);
 }
@@ -1899,8 +1928,8 @@ rightHandModel.root.position.set(0.026, -0.065, 0.155);
 // Stat display worn like a watch on the back of the left wrist
 const strap = box(0.066, 0.049, 0.022, 0, -0.002, 0.04, gloveArmor, leftHand.hand);
 strap.material = gloveArmor;
-wrist.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, 1), V3(1, 0, 0), V3(0, 1, 0)));
-wrist.mesh.position.set(0, 0.0255, 0.04);
+wrist.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, -1), V3(1, 0, 0), V3(0, -1, 0)));
+wrist.mesh.position.set(0, -0.0285, 0.04);
 leftHand.hand.add(wrist.mesh);
 
 const handFwd = new THREE.Vector3(), handBack = new THREE.Vector3(), handX = new THREE.Vector3(), handZ = new THREE.Vector3();
@@ -2099,11 +2128,11 @@ function updateHand(hand, dt) {
   if (hand.triggerDown && isGunHand && WEAPONS[G.weapon].auto) shootFromHand(hand);
 
   if (isGunHand) {
-    // A drops the magazine, B releases a locked-back slide or bolt
+    // A drops the magazine, B racks / pumps / releases the slide
     const btns = hand.inputSource.gamepad?.buttons ?? [];
     const a = !!btns[4]?.pressed, b = !!btns[5]?.pressed;
     if (a && !hand.aWas) magRelease();
-    if (b && !hand.bWas) slideRelease();
+    if (b && !hand.bWas) rackShortcut();
     hand.aWas = a;
     hand.bWas = b;
   }
@@ -2263,7 +2292,7 @@ renderer.setAnimationLoop(() => {
 // Handy for debugging from the browser console
 window.game = {
   G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
-  quickReload, magRelease, slideRelease, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
+  quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };
