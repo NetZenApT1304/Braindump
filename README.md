@@ -31,8 +31,14 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 
 | Action | How |
 |---|---|
-| Shoot | Right trigger. Your ammo count is on top of the gun |
-| Reload | Press A, or point the gun at the floor for a moment |
+| Shoot | Right trigger |
+| Drop the magazine | A |
+| Reload a magazine | Squeeze grip on the pouch at your left hip to take a magazine, then push it up into the gun's magazine well |
+| Rack the slide / charging handle | Grab the top rear of the pistol slide (or the rifle's charging handle) with your left hand and pull back |
+| Release a locked-back slide | B (after inserting a loaded magazine) |
+| Pump the shotgun | Grab the wooden fore-end with your left hand, pull back and push forward. Needed after every shot |
+| Load the shotgun | Take a shell from your hip and push it into the loading port under the receiver, one at a time |
+| Hold a gun two-handed | Grab the rifle's handguard or the shotgun's fore-end: steadier aim, less recoil |
 | Press terminal or shop buttons | Point at the button and pull the trigger |
 | Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
 | Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
@@ -41,7 +47,9 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 | Turn | Flick the right thumbstick left or right |
 | Accept or decline a wager | ACCEPT / DECLINE on the keypad terminal |
 
-Your health, credits and wave are on your left wrist. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low.
+Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
+
+Your stats (health, credits, wave, and ammo as magazine + chamber) are on a watch on the back of your left wrist. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low.
 
 On a computer you can open the same page to check it: drag to look, click to shoot or press buttons, type codes on the keyboard, and click logged scrap to send it to the hopper.
 

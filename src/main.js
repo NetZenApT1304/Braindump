@@ -18,9 +18,9 @@ const HOVER_Y = 1.0;         // height loose scrap floats at
 const THROW_BOOST = 1.2;     // throws feel weak in VR without a small boost
 
 const WEAPONS = {
-  pistol:  { name: 'PISTOL',  price: 0,   cooldown: 0.28, damage: 1,    pellets: 1, spread: 0.004, auto: false, pitch: 900,  mag: 10, reload: 1.0 },
-  shotgun: { name: 'SHOTGUN', price: 70,  cooldown: 0.85, damage: 1,    pellets: 7, spread: 0.07,  auto: false, pitch: 260,  mag: 5,  reload: 1.6 },
-  rifle:   { name: 'RIFLE',   price: 160, cooldown: 0.1,  damage: 0.75, pellets: 1, spread: 0.015, auto: true,  pitch: 1500, mag: 30, reload: 1.4 },
+  pistol:  { name: 'PISTOL',  price: 0,   cooldown: 0.28, damage: 1,    pellets: 1, spread: 0.004, auto: false, pitch: 900,  mag: 10, kick: 0.14 },
+  shotgun: { name: 'SHOTGUN', price: 70,  cooldown: 0.85, damage: 1,    pellets: 7, spread: 0.07,  auto: false, pitch: 260,  mag: 5,  kick: 0.32 },
+  rifle:   { name: 'RIFLE',   price: 160, cooldown: 0.1,  damage: 0.75, pellets: 1, spread: 0.015, auto: true,  pitch: 1500, mag: 30, kick: 0.05 },
 };
 const REPAIR = { price: 40, amount: 50 };
 // Upgrades apply to every weapon. 3 levels each; the cost is base x next level.
@@ -30,7 +30,12 @@ const UPGRADES = {
   mag:    { name: 'MAG',  label: 'magazine upgrade',  base: 60, max: 3 },
 };
 function magSize(w) { return Math.round(WEAPONS[w].mag * (1 + 0.5 * G.upgrades.mag)); }
-const freshAmmo = () => ({ pistol: 10, shotgun: 5, rifle: 30 });
+// Each gun's real state: rounds in the magazine (null = no magazine), what's in the chamber, shells in the tube
+const freshGuns = () => ({
+  pistol: { mag: 10, chamber: 'live', tube: 0, locked: false },
+  shotgun: { mag: null, chamber: 'live', tube: 5, locked: false, pump: 0, pumpBack: false },
+  rifle: { mag: 30, chamber: 'live', tube: 0, locked: false },
+});
 const freshWaveStats = () => ({ longKills: 0, multiKills: 0, logged: 0, moved: 0 });
 const freshStats = () => ({ kills: 0, sold: 0, earned: 0, shots: 0, hits: 0 });
 
@@ -53,7 +58,7 @@ const G = {
   owned: { pistol: true, shotgun: false, rifle: false }, weapon: 'pistol',
   enemies: [], scraps: [], spawnQueue: [], spawnTimer: 0, speedMul: 1, waveTime: 0,
   entry: '', killTimes: [], damageFlash: 0, idleTime: 0,
-  ammo: freshAmmo(), reloading: 0, reloadWeapon: 'pistol', upgrades: { damage: 0, rate: 0, mag: 0 },
+  guns: freshGuns(), kick: 0, bloom: 0, cycleAnim: 0, twoHanded: false, upgrades: { damage: 0, rate: 0, mag: 0 },
   projectiles: [], offer: null, dare: null, boss: null,
   waveStats: freshWaveStats(), stats: freshStats(),
 };
@@ -539,7 +544,6 @@ function buyUpgrade(u) {
   if (lvl >= spec.max || G.credits < cost) return;
   G.credits -= cost;
   G.upgrades[u]++;
-  if (u === 'mag') for (const w of Object.keys(WEAPONS)) G.ammo[w] = magSize(w);
   tone(330, 0.15, 0.15); setTimeout(() => tone(660, 0.2, 0.15), 120);
   ledger.observe('bought', { item: spec.label });
   drawShop(); drawTerminal();
@@ -566,82 +570,410 @@ function buy(item) {
 }
 
 // =====================================================================
-// Weapons
+// Weapons: magazines, chambers, slides, a pump action and two-handed aim
 // =====================================================================
-const gun = new THREE.Group();
-const gunModels = {};
-const gunMat = new THREE.MeshStandardMaterial({ color: 0x3a3634, roughness: 0.4, metalness: 0.8 });
-const gunAccent = new THREE.MeshBasicMaterial({ color: 0xff4a1a });
-function box(w, h, d, x, y, z, mat = gunMat) {
+const gun = new THREE.Group();       // follows the right hand, or both hands when steadied
+const gunKick = new THREE.Group();   // visual recoil only
+gun.add(gunKick);
+const gunMat = new THREE.MeshStandardMaterial({ color: 0x6a625c, roughness: 0.35, metalness: 0.8 });
+const gunDark = new THREE.MeshStandardMaterial({ color: 0x2e2a28, roughness: 0.7, metalness: 0.35 });
+const gunWood = new THREE.MeshStandardMaterial({ color: 0x4a2a18, roughness: 0.8, metalness: 0.1 });
+const brassMat = new THREE.MeshStandardMaterial({ color: 0xc8a040, roughness: 0.35, metalness: 0.9 });
+const shellMat = new THREE.MeshStandardMaterial({ color: 0x9a1a10, roughness: 0.6, metalness: 0.2 });
+const sightMat = new THREE.MeshBasicMaterial({ color: 0xff4a1a });
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+function box(w, h, d, x, y, z, mat, parent) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.position.set(x, y, z);
+  parent.add(m);
   return m;
 }
-gunModels.pistol = new THREE.Group().add(
-  box(0.035, 0.045, 0.16, 0, 0, 0.02), box(0.03, 0.09, 0.04, 0, -0.055, 0.07), box(0.01, 0.01, 0.06, 0, 0.026, 0.02, gunAccent));
-gunModels.shotgun = new THREE.Group().add(
-  box(0.05, 0.05, 0.42, 0, 0, 0.1), box(0.035, 0.1, 0.05, 0, -0.06, 0.2), box(0.045, 0.06, 0.14, 0, -0.01, 0.36),
-  box(0.06, 0.012, 0.3, 0, 0.032, 0.05, gunAccent));
-gunModels.rifle = new THREE.Group().add(
-  box(0.04, 0.06, 0.5, 0, 0, 0.12), box(0.03, 0.09, 0.04, 0, -0.065, 0.2), box(0.03, 0.12, 0.04, 0, -0.08, 0.08),
-  box(0.012, 0.012, 0.4, 0, 0.036, 0.1, gunAccent));
-for (const [name, model] of Object.entries(gunModels)) { model.visible = name === G.weapon; gun.add(model); }
+function cyl(r, len, x, y, z, mat, parent) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12).rotateX(Math.PI / 2), mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+
+// Each model is laid out so its pistol grip sits where your hand is.
+// Interaction points are in the model's own coordinates.
+function buildPistol() {
+  const g = new THREE.Group();
+  const slide = new THREE.Group();
+  g.add(slide);
+  box(0.03, 0.032, 0.19, 0, 0.012, -0.005, gunMat, slide);
+  box(0.006, 0.008, 0.006, 0, 0.032, -0.09, sightMat, slide);              // front sight
+  box(0.024, 0.008, 0.006, 0, 0.032, 0.082, gunDark, slide);               // rear sight
+  for (let i = 0; i < 5; i++) box(0.032, 0.024, 0.003, 0, 0.012, 0.05 + i * 0.008, gunDark, slide); // grip serrations
+  box(0.028, 0.02, 0.15, 0, -0.012, 0.0, gunDark, g);                       // frame
+  const grip = box(0.03, 0.105, 0.045, 0, -0.07, 0.065, gunDark, g);
+  grip.rotation.x = 0.22;
+  box(0.006, 0.006, 0.04, 0, -0.045, 0.015, gunDark, g);                    // trigger guard
+  box(0.006, 0.02, 0.006, 0, -0.03, 0.03, gunMat, g);                       // trigger
+  cyl(0.006, 0.02, 0, 0.012, -0.105, gunDark, g);                           // muzzle
+  const mag = new THREE.Group();
+  mag.position.set(0, -0.075, 0.07);
+  mag.rotation.x = 0.22;
+  g.add(mag);
+  box(0.022, 0.1, 0.034, 0, 0, 0, gunDark, mag);
+  box(0.026, 0.008, 0.04, 0, -0.052, 0, gunMat, mag);                       // base plate
+  return {
+    group: g, cycler: slide, cyclerBase: 0, travel: 0.035, mag, magwell: V3(0, -0.13, 0.085),
+    grabs: [['cycle', V3(0, 0.012, 0.075), 0.07]], muzzle: -0.115, boreY: 0.012, ejectZ: 0.02,
+  };
+}
+
+function buildShotgun() {
+  const g = new THREE.Group();
+  g.position.z = -0.12;
+  box(0.048, 0.06, 0.16, 0, 0, 0.1, gunMat, g);                             // receiver
+  box(0.003, 0.025, 0.05, 0.025, 0.005, 0.1, gunDark, g);                   // ejection port
+  cyl(0.012, 0.52, 0, 0.014, -0.24, gunMat, g);                             // barrel
+  cyl(0.011, 0.4, 0, -0.014, -0.18, gunDark, g);                            // magazine tube
+  box(0.006, 0.006, 0.006, 0, 0.03, -0.49, sightMat, g);                    // bead sight
+  const pump = new THREE.Group();
+  pump.position.set(0, -0.014, -0.16);
+  g.add(pump);
+  box(0.05, 0.045, 0.15, 0, 0, 0, gunWood, pump);
+  for (let i = 0; i < 4; i++) box(0.052, 0.004, 0.01, 0, 0, -0.05 + i * 0.03, gunDark, pump); // grooves
+  const grip = box(0.032, 0.1, 0.045, 0, -0.07, 0.19, gunWood, g);
+  grip.rotation.x = 0.35;
+  box(0.006, 0.02, 0.006, 0, -0.035, 0.15, gunMat, g);                      // trigger
+  box(0.04, 0.07, 0.26, 0, -0.03, 0.34, gunWood, g);                        // stock
+  box(0.044, 0.08, 0.02, 0, -0.035, 0.475, gunDark, g);                     // butt pad
+  return {
+    group: g, pump, pumpBase: -0.16, pumpTravel: 0.08, port: V3(0, -0.04, 0.1),
+    grabs: [['pump', V3(0, -0.014, -0.16), 0.1]], muzzle: -0.5, boreY: 0.014, ejectZ: 0.1,
+  };
+}
+
+function buildRifle() {
+  const g = new THREE.Group();
+  g.position.z = -0.05;
+  box(0.045, 0.06, 0.22, 0, 0, 0.06, gunMat, g);                            // receiver
+  box(0.003, 0.02, 0.05, 0.023, 0.008, 0.04, gunDark, g);                   // ejection port
+  box(0.05, 0.05, 0.26, 0, 0.002, -0.18, gunDark, g);                       // handguard
+  for (let i = 0; i < 6; i++) box(0.052, 0.004, 0.02, 0, 0.027, -0.28 + i * 0.04, gunMat, g); // rail
+  cyl(0.009, 0.18, 0, 0.004, -0.4, gunMat, g);                              // barrel
+  cyl(0.014, 0.05, 0, 0.004, -0.5, gunDark, g);                             // muzzle brake
+  box(0.012, 0.03, 0.012, 0, 0.045, -0.27, gunDark, g);                     // front sight post
+  box(0.004, 0.006, 0.004, 0, 0.062, -0.27, sightMat, g);
+  box(0.03, 0.025, 0.05, 0, 0.045, 0.12, gunDark, g);                       // rear sight
+  const handle = box(0.034, 0.012, 0.02, 0, 0.036, 0.16, gunMat, g);       // charging handle
+  const grip = box(0.03, 0.1, 0.04, 0, -0.07, 0.12, gunDark, g);
+  grip.rotation.x = 0.3;
+  box(0.006, 0.02, 0.006, 0, -0.035, 0.085, gunMat, g);                     // trigger
+  box(0.04, 0.07, 0.24, 0, -0.01, 0.3, gunDark, g);                         // stock
+  const mag = new THREE.Group();
+  mag.position.set(0, -0.08, 0.0);
+  mag.rotation.x = -0.15;
+  g.add(mag);
+  box(0.028, 0.13, 0.055, 0, 0, 0, gunMat, mag);
+  return {
+    group: g, cycler: handle, cyclerBase: 0.16, travel: 0.05, mag, magwell: V3(0, -0.15, 0.0),
+    grabs: [['cycle', V3(0, 0.036, 0.165), 0.06], ['handguard', V3(0, 0, -0.18), 0.12]],
+    muzzle: -0.53, boreY: 0.004, ejectZ: 0.04,
+  };
+}
+
+const models = { pistol: buildPistol(), shotgun: buildShotgun(), rifle: buildRifle() };
+for (const [name, m] of Object.entries(models)) { m.group.visible = name === G.weapon; gunKick.add(m.group); }
 
 const flash = new THREE.Sprite(new THREE.SpriteMaterial({
   map: art.glowTexture('rgba(255,200,120,1)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
 }));
 flash.scale.setScalar(0.18);
-flash.position.z = -0.1;
 flash.visible = false;
-gun.add(flash);
-
-// Ammo counter on top of the gun, facing you
-const ammoScreen = art.makeScreen(0.06, 0.03, 128, 64);
-ammoScreen.mesh.position.set(0, 0.065, 0.08);
-ammoScreen.mesh.rotation.x = -0.5;
-gun.add(ammoScreen.mesh);
-let ammoShown = '';
-function drawAmmo() {
-  const g = ammoScreen.ctx;
-  g.fillStyle = '#0a0403'; g.fillRect(0, 0, 128, 64);
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  const ammo = G.ammo[G.weapon];
-  if (G.reloading > 0) {
-    g.fillStyle = '#ffcf6a'; g.font = 'bold 30px monospace'; g.fillText('RELOAD', 64, 34);
-  } else {
-    g.fillStyle = ammo === 0 ? '#ff1a0a' : ammo <= magSize(G.weapon) * 0.25 ? '#ff8a2a' : '#ffd8c0';
-    g.font = 'bold 44px monospace'; g.fillText(ammo === 0 ? 'EMPTY' : String(ammo), 64, 34);
-  }
-  ammoScreen.refresh();
+gunKick.add(flash);
+function placeFlash() {
+  const m = models[G.weapon];
+  flash.position.set(0, m.boreY, m.group.position.z + m.muzzle);
 }
+placeFlash();
 
-// Reload: press A, or point the gun at the floor
-function startReload() {
-  if (G.reloading > 0 || G.state === 'gameover' || G.ammo[G.weapon] >= magSize(G.weapon)) return;
-  G.reloading = WEAPONS[G.weapon].reload / (1 + 0.15 * G.upgrades.rate);
-  G.reloadWeapon = G.weapon;
-  noise(3000, 0.06, 0.2); tone(300, 0.08, 0.1, 'square', 150); // magazine out
-  pulse(rightHand(), 0.3, 30);
-}
-function updateReload(dt) {
-  const tilt = G.reloading > 0 ? 0.6 : 0;
-  gun.rotation.x += (tilt - gun.rotation.x) * Math.min(1, dt * 12);
-  if (G.reloading <= 0) return;
-  G.reloading -= dt;
-  if (G.reloading <= 0) {
-    G.ammo[G.reloadWeapon] = magSize(G.reloadWeapon);
-    noise(4000, 0.05, 0.25); tone(500, 0.06, 0.12); // magazine in
-    pulse(rightHand(), 0.5, 40);
-  }
+const gunState = () => G.guns[G.weapon];
+function ammoText() {
+  const st = gunState(), ch = st.chamber === 'live' ? 1 : 0;
+  return G.weapon === 'shotgun' ? `${st.tube}+${ch}` : `${st.mag ?? '--'}+${ch}`;
 }
 
 function equip(w) {
   if (!G.owned[w]) return;
   G.weapon = w;
-  G.reloading = 0;
-  for (const [name, model] of Object.entries(gunModels)) model.visible = name === w;
+  for (const [name, m] of Object.entries(models)) m.group.visible = name === w;
+  for (const h of hands) { h.gunGrab = null; if (h.item) dropItem(h); }
+  placeFlash();
   tone(200, 0.06, 0.1);
   drawShop();
+}
+
+// ---- Loose physical bits: brass, shotgun shells, dropped magazines ----
+const casingGeo = new THREE.CylinderGeometry(0.0045, 0.0045, 0.02, 8);
+const shellGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.06, 10);
+const loose = [];
+function addLoose(mesh, vel, life, sound) {
+  scene.add(mesh);
+  const spin = V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(20);
+  loose.push({ mesh, vel, spin, life, sound, bounces: 0 });
+}
+function ejectCasing(live) {
+  const m = models[G.weapon], shell = G.weapon === 'shotgun';
+  m.group.updateWorldMatrix(true, false);
+  const mesh = new THREE.Mesh(shell ? shellGeo : casingGeo, shell ? shellMat : brassMat);
+  mesh.position.copy(m.group.localToWorld(V3(0.03, 0.02, m.ejectZ)));
+  const vel = V3(1, 0, 0).transformDirection(m.group.matrixWorld).multiplyScalar(1.3 + Math.random() * 0.6);
+  vel.y += 1.1 + Math.random() * 0.5;
+  addLoose(mesh, vel, live ? 3 : 2.5, shell ? 'shell' : 'brass');
+}
+function dropMag() {
+  const m = models[G.weapon];
+  m.mag.updateWorldMatrix(true, true);
+  const mesh = m.mag.clone();
+  m.mag.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+  mesh.visible = true;
+  addLoose(mesh, V3(0, -0.6, 0), 3, 'mag');
+}
+function updateLoose(dt) {
+  for (const l of [...loose]) {
+    l.life -= dt;
+    l.vel.y -= GRAVITY * dt;
+    l.mesh.position.addScaledVector(l.vel, dt);
+    l.mesh.rotation.x += l.spin.x * dt;
+    l.mesh.rotation.y += l.spin.y * dt;
+    l.mesh.rotation.z += l.spin.z * dt;
+    if (l.mesh.position.y < 0.01) {
+      l.mesh.position.y = 0.01;
+      if (l.vel.y < -0.5 && l.bounces < 3) {
+        l.bounces++;
+        if (l.sound === 'brass') tone(3200 + Math.random() * 900, 0.05, 0.04, 'triangle');
+        else noise(l.sound === 'mag' ? 500 : 900, 0.07, 0.15);
+      }
+      l.vel.y = Math.abs(l.vel.y) * 0.35;
+      l.vel.x *= 0.6; l.vel.z *= 0.6;
+      l.spin.multiplyScalar(0.6);
+    }
+    if (l.life <= 0) { scene.remove(l.mesh); loose.splice(loose.indexOf(l), 1); }
+  }
+}
+
+// ---- Actions ----
+function cycleSound(back) { noise(back ? 2500 : 3500, 0.05, 0.25); tone(back ? 260 : 420, 0.05, 0.1, 'square'); }
+function chamberFromMag(st) {
+  if (st.mag > 0) { st.mag--; st.chamber = 'live'; st.locked = false; }
+  else { st.chamber = null; st.locked = st.mag === 0; } // follower locks the slide on an empty mag
+}
+// Rack the slide / charging handle by hand
+function rackBack() {
+  const st = gunState();
+  if (st.chamber) { ejectCasing(st.chamber === 'live'); st.chamber = null; }
+  cycleSound(true);
+  pulse(supportHand(), 0.4, 30);
+}
+function rackForward() {
+  chamberFromMag(gunState());
+  cycleSound(false);
+  pulse(supportHand(), 0.4, 30);
+}
+// B: slide stop / bolt release
+function slideRelease() {
+  const st = gunState();
+  if (G.weapon === 'shotgun' || !st.locked || !(st.mag > 0)) return;
+  chamberFromMag(st);
+  cycleSound(false);
+  pulse(rightHand(), 0.5, 40);
+}
+// A: magazine release
+function magRelease() {
+  const st = gunState();
+  if (G.weapon === 'shotgun' || st.mag === null) return;
+  dropMag();
+  st.mag = null;
+  tone(900, 0.03, 0.1); noise(2000, 0.04, 0.15);
+  pulse(rightHand(), 0.3, 25);
+}
+// Shotgun pump
+function pumpBack() {
+  const st = G.guns.shotgun;
+  if (st.chamber) { ejectCasing(st.chamber === 'live'); st.chamber = null; }
+  cycleSound(true);
+}
+function pumpForward() {
+  const st = G.guns.shotgun;
+  if (!st.chamber && st.tube > 0) { st.tube--; st.chamber = 'live'; }
+  cycleSound(false);
+}
+// Desktop shortcut (R): fully load the current gun
+function quickReload() {
+  const st = gunState();
+  if (G.weapon === 'shotgun') { st.tube = magSize('shotgun'); if (st.chamber !== 'live') st.chamber = 'live'; }
+  else { st.mag = magSize(G.weapon); if (st.chamber !== 'live') chamberFromMag(st); }
+  cycleSound(false);
+}
+
+// ---- Ammo pouch on your left hip ----
+const belt = new THREE.Group();
+belt.visible = false;
+scene.add(belt);
+box(0.11, 0.13, 0.05, 0, 0, 0, gunDark, belt);
+box(0.115, 0.02, 0.055, 0, 0.055, 0, gunMat, belt);
+const pouchMags = new THREE.Group();
+belt.add(pouchMags);
+box(0.025, 0.04, 0.035, -0.025, 0.08, 0, gunMat, pouchMags);
+box(0.025, 0.04, 0.035, 0.025, 0.08, 0, gunMat, pouchMags);
+const pouchShells = new THREE.Group();
+belt.add(pouchShells);
+for (let i = 0; i < 4; i++) {
+  const sh = new THREE.Mesh(shellGeo, shellMat);
+  sh.position.set(-0.036 + i * 0.024, 0.085, 0);
+  pouchShells.add(sh);
+}
+const beltWorld = new THREE.Vector3(), beltFwd = new THREE.Vector3(), beltRight = new THREE.Vector3();
+function updateBelt() {
+  belt.visible = renderer.xr.isPresenting;
+  if (!belt.visible) return;
+  camera.getWorldPosition(camWorld);
+  camera.getWorldDirection(beltFwd);
+  beltFwd.y = 0;
+  if (beltFwd.lengthSq() < 0.001) beltFwd.set(0, 0, -1);
+  beltFwd.normalize();
+  beltRight.crossVectors(beltFwd, THREE.Object3D.DEFAULT_UP);
+  belt.position.copy(camWorld).addScaledVector(beltFwd, 0.05).addScaledVector(beltRight, -0.22);
+  belt.position.y = camWorld.y - 0.62;
+  belt.rotation.y = Math.atan2(-beltFwd.x, -beltFwd.z);
+  beltWorld.copy(belt.position);
+  pouchMags.visible = G.weapon !== 'shotgun';
+  pouchShells.visible = G.weapon === 'shotgun';
+}
+
+// ---- Left hand: ammo items and gun parts ----
+function supportHand() { return hands.find(h => h.inputSource && h.side !== 'right'); }
+const itemWorld = new THREE.Vector3(), localHand = new THREE.Vector3();
+function giveItem(hand) {
+  let mesh;
+  if (G.weapon === 'shotgun') {
+    mesh = new THREE.Group();
+    const body = new THREE.Mesh(shellGeo, shellMat);
+    mesh.add(body);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.012, 10), brassMat);
+    base.position.y = -0.03;
+    mesh.add(base);
+  } else {
+    mesh = models[G.weapon].mag.clone();
+    mesh.rotation.set(0, 0, 0);
+    mesh.visible = true;
+  }
+  mesh.position.set(0, -0.01, -0.03);
+  hand.grip.add(mesh);
+  hand.item = { type: G.weapon === 'shotgun' ? 'shell' : 'mag', weapon: G.weapon, mesh };
+  noise(1200, 0.08, 0.1);
+  pulse(hand, 0.3, 25);
+}
+function dropItem(hand) {
+  const it = hand.item;
+  hand.item = null;
+  if (!it) return;
+  scene.attach(it.mesh);
+  addLoose(it.mesh, V3(0, 0, 0), 2.5, it.type === 'shell' ? 'shell' : 'mag');
+}
+function checkInsert(hand) {
+  const it = hand.item;
+  if (!it) return;
+  const m = models[G.weapon], st = gunState();
+  it.mesh.getWorldPosition(itemWorld);
+  if (it.type === 'mag' && it.weapon === G.weapon && st.mag === null) {
+    if (itemWorld.distanceTo(m.group.localToWorld(m.magwell.clone())) < 0.09) {
+      hand.grip.remove(it.mesh);
+      hand.item = null;
+      st.mag = magSize(G.weapon);
+      noise(3000, 0.04, 0.3); tone(600, 0.04, 0.12);
+      pulse(hand, 0.6, 40); pulse(rightHand(), 0.6, 40);
+    }
+  } else if (it.type === 'shell' && G.weapon === 'shotgun' && st.tube < magSize('shotgun')) {
+    if (itemWorld.distanceTo(m.group.localToWorld(m.port.clone())) < 0.09) {
+      hand.grip.remove(it.mesh);
+      hand.item = null;
+      st.tube++;
+      noise(2000, 0.04, 0.2);
+      pulse(hand, 0.4, 25);
+    }
+  }
+}
+// Squeeze with the left hand: take ammo from the hip, or grab a part of the gun
+function gunGrab(hand) {
+  if (!renderer.xr.isPresenting || hand === rightHand() || hand.held || hand.item) return false;
+  hand.grip.getWorldPosition(handWorld);
+  if (handWorld.distanceTo(beltWorld) < 0.18) { giveItem(hand); return true; }
+  const m = models[G.weapon], st = gunState();
+  localHand.copy(handWorld);
+  m.group.worldToLocal(localHand);
+  for (const [kind, pt, r] of m.grabs) {
+    const z = pt.z + (kind === 'pump' ? (st.pump ?? 0) : 0);
+    if (localHand.distanceTo(V3(pt.x, pt.y, z)) < r) {
+      hand.gunGrab = { kind, refZ: kind === 'pump' ? localHand.z - (st.pump ?? 0) : localHand.z, racked: false };
+      pulse(hand, 0.3, 20);
+      return true;
+    }
+  }
+  return false;
+}
+function gunRelease(hand) {
+  if (hand.item) { dropItem(hand); return true; }
+  if (!hand.gunGrab) return false;
+  if (hand.gunGrab.kind === 'cycle' && hand.gunGrab.racked) rackForward(); // let the slide fly home
+  hand.gunGrab = null;
+  return true;
+}
+
+// ---- Per-frame gun update ----
+const aimM = new THREE.Matrix4(), aimQ = new THREE.Quaternion(), aimInv = new THREE.Quaternion(), IDENTITY_Q = new THREE.Quaternion();
+function updateGuns(dt) {
+  const m = models[G.weapon], st = gunState(), lh = supportHand();
+  G.kick *= Math.max(0, 1 - dt * 12);
+  G.bloom = Math.max(0, G.bloom - dt * 0.05);
+  G.cycleAnim = Math.max(0, G.cycleAnim - dt * 16);
+  gunKick.rotation.x = G.kick;
+  gunKick.position.z = G.kick * 0.12;
+
+  let pull = 0, twoHanded = false;
+  if (lh?.gunGrab) {
+    lh.grip.getWorldPosition(handWorld);
+    localHand.copy(handWorld);
+    m.group.worldToLocal(localHand);
+    const gg = lh.gunGrab;
+    if (gg.kind === 'cycle') {
+      pull = THREE.MathUtils.clamp(localHand.z - gg.refZ, 0, m.travel);
+      if (!gg.racked && pull > m.travel * 0.8) { gg.racked = true; rackBack(); }
+      if (gg.racked && pull < m.travel * 0.3) { gg.racked = false; rackForward(); }
+    } else if (gg.kind === 'pump') {
+      st.pump = THREE.MathUtils.clamp(localHand.z - gg.refZ, 0, m.pumpTravel);
+      if (!st.pumpBack && st.pump > m.pumpTravel * 0.8) { st.pumpBack = true; pumpBack(); }
+      if (st.pumpBack && st.pump < m.pumpTravel * 0.2) { st.pumpBack = false; pumpForward(); }
+      twoHanded = true;
+    } else {
+      twoHanded = true;
+    }
+  }
+  if (m.pump) m.pump.position.z = m.pumpBase + (st.pump ?? 0);
+  if (m.cycler) m.cycler.position.z = m.cyclerBase + Math.max(pull, st.locked ? m.travel : 0, G.cycleAnim * m.travel);
+  if (m.mag) m.mag.visible = st.mag !== null;
+
+  // Two hands on the gun: aim from your right hand toward your left
+  G.twoHanded = twoHanded && renderer.xr.isPresenting;
+  const rh = rightHand();
+  if (G.twoHanded && rh) {
+    rh.ray.getWorldPosition(rayOrigin);
+    lh.grip.getWorldPosition(handWorld);
+    aimM.lookAt(rayOrigin, handWorld, THREE.Object3D.DEFAULT_UP);
+    aimQ.setFromRotationMatrix(aimM);
+    rh.ray.getWorldQuaternion(aimInv).invert();
+    gun.quaternion.copy(aimInv.multiply(aimQ));
+  } else if (!G.preview) {
+    gun.quaternion.slerp(IDENTITY_Q, Math.min(1, dt * 20));
+  }
+
+  if (lh) checkInsert(lh);
+  updateBelt();
+  updateLoose(dt);
 }
 
 // Tracers
@@ -665,28 +997,46 @@ let flashTime = 0;
 const shotDir = new THREE.Vector3(), shotEnd = new THREE.Vector3();
 
 function fire(origin, dir, hand) {
-  if (G.state === 'gameover' || fireCooldown > 0 || G.reloading > 0) return;
-  const w = WEAPONS[G.weapon];
-  if (G.ammo[G.weapon] <= 0) { tone(1800, 0.03, 0.08); fireCooldown = 0.25; return; } // dry click
-  G.ammo[G.weapon]--;
+  if (G.state === 'gameover' || fireCooldown > 0) return;
+  const w = WEAPONS[G.weapon], st = gunState();
+  if (st.chamber !== 'live') {
+    // Click. Nothing in the chamber.
+    tone(1800, 0.03, 0.08); noise(5000, 0.02, 0.1);
+    fireCooldown = 0.25;
+    return;
+  }
   G.stats.shots++;
   fireCooldown = w.cooldown / (1 + 0.2 * G.upgrades.rate);
   const dmg = w.damage * (1 + 0.25 * G.upgrades.damage);
+  if (G.weapon === 'shotgun') {
+    st.chamber = 'spent';
+    if (!renderer.xr.isPresenting) { pumpBack(); pumpForward(); } // no hands on desktop: pump for you
+  } else {
+    G.cycleAnim = 1;
+    ejectCasing(false);
+    chamberFromMag(st);
+  }
+  const steady = G.twoHanded ? 0.4 : 1;
+  G.kick = Math.min(0.6, G.kick + w.kick * steady);
+  if (w.auto) G.bloom = Math.min(0.05, G.bloom + 0.004 * steady);
   flashTime = 0.04;
   noise(w.pitch * 3, 0.12 + (G.weapon === 'shotgun' ? 0.2 : 0), 0.35);
   tone(w.pitch / 4, 0.08, 0.15, 'square', w.pitch / 10);
-  if (hand) pulse(hand, G.weapon === 'shotgun' ? 1 : 0.5, G.weapon === 'shotgun' ? 90 : 40);
+  const hard = G.weapon === 'shotgun';
+  if (hand) pulse(hand, hard ? 1 : 0.5, hard ? 90 : 40);
+  if (G.twoHanded) pulse(supportHand(), hard ? 0.7 : 0.3, hard ? 70 : 30);
   ledger.observe('shot');
   // Enemies and their projectiles can both be shot
   const targets = [];
   for (const e of G.enemies) targets.push(...e.hitboxes);
   for (const pr of G.projectiles) targets.push(pr.mesh);
+  const spread = w.spread * (G.twoHanded ? 0.5 : 1) + G.bloom;
   let hitAny = false;
   for (let i = 0; i < w.pellets; i++) {
     shotDir.copy(dir);
-    shotDir.x += (Math.random() - 0.5) * w.spread * 2;
-    shotDir.y += (Math.random() - 0.5) * w.spread * 2;
-    shotDir.z += (Math.random() - 0.5) * w.spread * 2;
+    shotDir.x += (Math.random() - 0.5) * spread * 2;
+    shotDir.y += (Math.random() - 0.5) * spread * 2;
+    shotDir.z += (Math.random() - 0.5) * spread * 2;
     shotDir.normalize();
     raycaster.set(origin, shotDir);
     raycaster.far = 40;
@@ -1407,7 +1757,7 @@ function restart() {
   Object.assign(G, {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
-    ammo: freshAmmo(), reloading: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
+    guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
     offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(),
   });
   deathPanel.visible = false;
@@ -1426,8 +1776,6 @@ const laserMat = new THREE.LineBasicMaterial({ color: 0xffcf6a });
 
 // Wrist display on the left hand
 const wrist = art.makeScreen(0.13, 0.07, 384, 207);
-wrist.mesh.position.set(0, 0.04, 0.05);
-wrist.mesh.rotation.x = -Math.PI / 2.6;
 let wristTimer = 0;
 function drawWrist() {
   const g = wrist.ctx;
@@ -1439,7 +1787,7 @@ function drawWrist() {
   g.fillText(`${G.credits} CR`, 16, 76);
   g.fillText(`WAVE ${G.wave}`, 16, 120);
   g.fillStyle = '#9a6a5a'; g.font = '24px monospace';
-  g.fillText(`${WEAPONS[G.weapon].name} ${G.ammo[G.weapon]}/${magSize(G.weapon)}`, 16, 166);
+  g.fillText(`${WEAPONS[G.weapon].name} ${ammoText()}`, 16, 166);
   if (G.dare) {
     g.fillStyle = '#ffcf6a'; g.font = 'bold 22px monospace';
     g.fillText('WAGER', 220, 80);
@@ -1462,13 +1810,13 @@ const hands = [0, 1].map((i) => {
   const hand = {
     ray, grip, model, laser, side: null, inputSource: null, held: null,
     hoverButton: null, triggerDown: false, history: [],
-    turnLatched: false, aWas: false, downT: 0,
+    turnLatched: false, aWas: false, bWas: false, gunGrab: null, item: null,
   };
   grip.addEventListener('connected', (e) => {
     hand.inputSource = e.data;
     hand.side = e.data.handedness;
-    if (hand.side === 'right') { model.visible = false; mountGun(); }
-    if (hand.side === 'left') grip.add(wrist.mesh);
+    model.visible = false; // gloved hands replace the controller models
+    if (hand.side === 'right') mountGun();
   });
   grip.addEventListener('disconnected', () => { release(hand); hand.inputSource = null; });
   grip.addEventListener('selectstart', () => {
@@ -1482,6 +1830,108 @@ const hands = [0, 1].map((i) => {
 });
 
 function rightHand() { return hands.find(h => h.side === 'right'); }
+
+// =====================================================================
+// Hands: gloved hands that follow your controllers and buttons
+// =====================================================================
+const gloveMat = new THREE.MeshStandardMaterial({ color: 0x3e322c, roughness: 0.8, metalness: 0.2 });
+const gloveArmor = new THREE.MeshStandardMaterial({ color: 0x4a403a, roughness: 0.4, metalness: 0.8 });
+// Built in "hand space": fingers point -Z, back of the hand faces +Y, wrist at the origin.
+// The base model is a left hand (thumb on +X); the right hand is a mirror image.
+function buildHand(side) {
+  const root = new THREE.Group();
+  const hand = new THREE.Group();
+  root.add(hand);
+  if (side === 'right') hand.scale.x = -1;
+  box(0.08, 0.026, 0.09, 0, 0, -0.045, gloveMat, hand);                    // palm
+  box(0.07, 0.008, 0.06, 0, 0.016, -0.05, gloveArmor, hand);               // armour plate on the back
+  box(0.062, 0.045, 0.075, 0, -0.002, 0.035, gloveMat, hand);              // cuff
+  const fingers = [];
+  [0.029, 0.01, -0.01, -0.029].forEach((x, i) => {
+    const lens = i === 0 ? [0.042, 0.026, 0.02] : i === 3 ? [0.032, 0.02, 0.017] : [0.045, 0.028, 0.021];
+    let parent = hand;
+    const joints = [];
+    lens.forEach((len, j) => {
+      const joint = new THREE.Group();
+      joint.position.set(j === 0 ? x : 0, 0, j === 0 ? -0.09 : -lens[j - 1]);
+      parent.add(joint);
+      box(0.017, 0.017, len, 0, 0, -len / 2, j === 0 ? gloveArmor : gloveMat, joint);
+      joints.push(joint);
+      parent = joint;
+    });
+    fingers.push(joints);
+  });
+  const thumb = new THREE.Group();
+  thumb.position.set(0.04, -0.006, -0.025);
+  thumb.rotation.set(0, -0.7, -0.5);
+  hand.add(thumb);
+  box(0.02, 0.02, 0.04, 0, 0, -0.02, gloveMat, thumb);
+  const thumbTip = new THREE.Group();
+  thumbTip.position.z = -0.04;
+  thumb.add(thumbTip);
+  box(0.018, 0.018, 0.03, 0, 0, -0.015, gloveArmor, thumbTip);
+  return { root, hand, fingers, thumb, thumbTip, curl: [0.2, 0.2, 0.2, 0.2] };
+}
+// curl 0 = open hand, 1 = fist. Index is finger 0.
+function poseHand(h, index, others, dt) {
+  const target = [index, others, others, others];
+  h.fingers.forEach((joints, i) => {
+    h.curl[i] += (target[i] - h.curl[i]) * Math.min(1, dt * 18);
+    const c = h.curl[i];
+    joints[0].rotation.x = -c * 1.5;
+    joints[1].rotation.x = -c * 1.6;
+    joints[2].rotation.x = -c * 1.0;
+  });
+  h.thumbTip.rotation.x = -others * 0.6;
+}
+
+// Left hand: lives on the controller. The forward direction comes from the
+// controller's pointing ray, so the fingers point where you point.
+const leftHand = buildHand('left');
+leftHand.root.visible = false;
+// Right hand: wrapped around the gun's grip, finger on the trigger
+const rightHandModel = buildHand('right');
+gunKick.add(rightHandModel.root);
+// Rotate hand space onto the gun: back of hand faces right, knuckles run down the grip
+rightHandModel.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, -1, 0), V3(1, 0, 0), V3(0, 0, 1)));
+rightHandModel.root.position.set(0.026, -0.065, 0.155);
+
+// Stat display worn like a watch on the back of the left wrist
+const strap = box(0.066, 0.049, 0.022, 0, -0.002, 0.04, gloveArmor, leftHand.hand);
+strap.material = gloveArmor;
+wrist.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, 1), V3(1, 0, 0), V3(0, 1, 0)));
+wrist.mesh.position.set(0, 0.0255, 0.04);
+leftHand.hand.add(wrist.mesh);
+
+const handFwd = new THREE.Vector3(), handBack = new THREE.Vector3(), handX = new THREE.Vector3(), handZ = new THREE.Vector3();
+const gripInv = new THREE.Quaternion(), rayQ2 = new THREE.Quaternion(), basisM = new THREE.Matrix4();
+function updateHands(dt) {
+  if (G.preview) return; // debug: leave hands where a test put them
+  const lh = supportHand();
+  leftHand.root.visible = !!lh && renderer.xr.isPresenting;
+  rightHandModel.root.visible = renderer.xr.isPresenting;
+  if (lh) {
+    if (leftHand.root.parent !== lh.grip) lh.grip.add(leftHand.root);
+    // Work out "forward" in the controller grip's frame from its pointing ray
+    lh.ray.getWorldQuaternion(rayQ2);
+    lh.grip.getWorldQuaternion(gripInv).invert();
+    handFwd.set(0, 0, -1).applyQuaternion(rayQ2).applyQuaternion(gripInv);
+    handBack.set(-1, 0, 0);                         // back of the left hand faces outward
+    handFwd.addScaledVector(handBack, -handFwd.dot(handBack)).normalize();
+    handZ.copy(handFwd).negate();
+    handX.crossVectors(handBack, handZ);
+    basisM.makeBasis(handX, handBack, handZ);
+    leftHand.root.quaternion.setFromRotationMatrix(basisM);
+    leftHand.root.position.copy(handZ).multiplyScalar(0.075).addScaledVector(handBack, 0.03);
+    const pad = lh.inputSource.gamepad?.buttons ?? [];
+    const busy = !!(lh.held || lh.item || lh.gunGrab);
+    poseHand(leftHand, busy ? 0.9 : (pad[0]?.value ?? 0) * 0.9 + 0.1, busy ? 1 : (pad[1]?.value ?? 0) * 0.85 + 0.15, dt);
+  }
+  const rh = rightHand();
+  const trig = rh?.inputSource?.gamepad?.buttons?.[0]?.value ?? 0;
+  poseHand(rightHandModel, 0.35 + trig * 0.35, 1, dt);
+}
+
 
 function mountGun() {
   const rh = rightHand();
@@ -1518,9 +1968,12 @@ function handRay(hand) {
   rayDir.set(0, 0, -1).applyQuaternion(rayQuat);
 }
 
+// Bullets leave the muzzle along the barrel (which follows both hands when steadied)
 function shootFromHand(hand) {
-  handRay(hand);
-  fire(rayOrigin.clone().addScaledVector(rayDir, 0.05), rayDir.clone(), hand);
+  const m = models[G.weapon];
+  const origin = m.group.localToWorld(V3(0, m.boreY, m.muzzle));
+  const dir = V3(0, 0, -1).transformDirection(gun.matrixWorld);
+  fire(origin, dir, hand);
 }
 
 function attachScrap(s, hand) {
@@ -1534,7 +1987,8 @@ function attachScrap(s, hand) {
 
 // You have to physically reach the scrap to pick it up
 function grab(hand) {
-  if (hand.held) return;
+  if (hand.held || hand.item || hand.gunGrab) return;
+  if (gunGrab(hand)) return;
   hand.grip.getWorldPosition(handWorld);
   let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
@@ -1551,6 +2005,7 @@ function grab(hand) {
 
 // Let go: drop it, throw it, or drop it straight into the hopper
 function release(hand) {
+  if (gunRelease(hand)) return;
   const s = hand.held;
   if (!s) return;
   hand.held = null;
@@ -1644,13 +2099,13 @@ function updateHand(hand, dt) {
   if (hand.triggerDown && isGunHand && WEAPONS[G.weapon].auto) shootFromHand(hand);
 
   if (isGunHand) {
-    // Reload: press A, or point the gun at the floor for a moment
-    const a = !!hand.inputSource.gamepad?.buttons?.[4]?.pressed;
-    if (a && !hand.aWas) startReload();
+    // A drops the magazine, B releases a locked-back slide or bolt
+    const btns = hand.inputSource.gamepad?.buttons ?? [];
+    const a = !!btns[4]?.pressed, b = !!btns[5]?.pressed;
+    if (a && !hand.aWas) magRelease();
+    if (b && !hand.bWas) slideRelease();
     hand.aWas = a;
-    handRay(hand);
-    hand.downT = rayDir.y < -0.85 ? hand.downT + dt : 0;
-    if (hand.downT > 0.25) startReload();
+    hand.bWas = b;
   }
 
   const axes = hand.inputSource.gamepad?.axes;
@@ -1714,7 +2169,7 @@ window.addEventListener('keydown', (e) => {
   if (/^[0-9]$/.test(e.key)) pressKey(e.key);
   else if (e.key === 'Enter') pressKey('ENT');
   else if (e.key === 'Backspace') pressKey('CLR');
-  else if (e.key === 'r' || e.key === 'R') startReload();
+  else if (e.key === 'r' || e.key === 'R') quickReload();
 });
 
 window.addEventListener('resize', () => {
@@ -1766,7 +2221,8 @@ renderer.setAnimationLoop(() => {
 
   for (const h of hands) updateHand(h, dt);
   if (renderer.xr.isPresenting) keepInBounds();
-  updateReload(dt);
+  updateGuns(dt);
+  updateHands(dt);
   updateWave(dt);
   updateEnemies(dt);
   updateProjectiles(dt);
@@ -1797,8 +2253,6 @@ renderer.setAnimationLoop(() => {
   }
   ep.needsUpdate = true;
 
-  const ammoKey = `${G.weapon}${G.ammo[G.weapon]}${G.reloading > 0}`;
-  if (ammoKey !== ammoShown) { ammoShown = ammoKey; drawAmmo(); }
   wristTimer -= dt; shopTimer -= dt;
   if (wristTimer <= 0) { drawWrist(); drawTerminal(); wristTimer = 0.25; }
   if (shopTimer <= 0) { drawShop(); shopTimer = 1; }
@@ -1809,6 +2263,7 @@ renderer.setAnimationLoop(() => {
 // Handy for debugging from the browser console
 window.game = {
   G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
-  startReload, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
+  quickReload, magRelease, slideRelease, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
+  leftHand, rightHandModel, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };
