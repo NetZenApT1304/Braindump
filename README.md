@@ -74,13 +74,16 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 | Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
 | Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
 | Sell scrap | Type its code on the keypad and press ENT, then drop or throw it into the hopper. The hatch only opens for scrap whose barcode you have entered; anything else bounces off |
+| Holster / draw your gun | Move your right hand to your right hip and squeeze grip. While holstered your right hand is free to grab and throw, and the trigger presses buttons |
+| Store scrap in your satchel | Hold scrap over your shoulder (behind your head) and let go. Holds 8 |
+| Take scrap out of your satchel | Reach over your shoulder and squeeze grip: the most recent piece comes out |
 | Walk | Left thumbstick, in the direction you're looking |
 | Turn | Flick the right thumbstick left or right |
 | Accept or decline a wager | ACCEPT / DECLINE on the keypad terminal |
 
 Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
 
-Your stats (health, credits, wave, and ammo as magazine + chamber) are on a watch on the back of your left wrist. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low.
+Your stats (health, credits, wave, ammo as magazine + chamber, and every barcode in your satchel, green once logged) are on a watch on your left wrist. You can type a satchel barcode into the keypad without taking the scrap out. Scrap in the satchel is safe: it isn't lost when the next wave starts and scavengers can't steal it. On a computer: click scrap to bag it, F feeds logged scrap from the satchel to the hopper, H holsters. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low.
 
 On a computer you can open the same page to check it: drag to look, click to shoot or press buttons, type codes on the keyboard, and click logged scrap to send it to the hopper.
 

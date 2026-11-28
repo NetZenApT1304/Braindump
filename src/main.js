@@ -59,7 +59,7 @@ const G = {
   wave: 0, credits: 0, health: 100, maxHealth: 100,
   owned: { pistol: true, shotgun: false, rifle: false }, weapon: 'pistol',
   enemies: [], scraps: [], spawnQueue: [], spawnTimer: 0, speedMul: 1, waveTime: 0,
-  entry: '', killTimes: [], damageFlash: 0, idleTime: 0,
+  entry: '', killTimes: [], damageFlash: 0, idleTime: 0, holstered: false, bag: [],
   guns: freshGuns(), kick: 0, bloom: 0, cycleAnim: 0, twoHanded: false, upgrades: { damage: 0, rate: 0, mag: 0 },
   projectiles: [], offer: null, dare: null, boss: null,
   waveStats: freshWaveStats(), stats: freshStats(),
@@ -909,6 +909,7 @@ function gunGrab(hand) {
   if (!renderer.xr.isPresenting || hand === rightHand() || hand.held || hand.item) return false;
   const found = findGunGrab(hand);
   if (!found) return false;
+  if (G.holstered && found.kind !== 'belt') return false; // the gun is in its holster
   if (found.kind === 'belt') { giveItem(hand); return true; }
   const st = gunState();
   hand.gunGrab = { kind: found.kind, refZ: found.kind === 'pump' ? found.z - (st.pump ?? 0) : found.z, racked: false };
@@ -988,6 +989,7 @@ function updateGuns(dt) {
   if (lh) checkInsert(lh);
   updateGrabHint(lh);
   updateBelt();
+  updateHolster();
   updateLoose(dt);
 }
 
@@ -1012,7 +1014,7 @@ let flashTime = 0;
 const shotDir = new THREE.Vector3(), shotEnd = new THREE.Vector3();
 
 function fire(origin, dir, hand) {
-  if (G.state === 'gameover' || fireCooldown > 0) return;
+  if (G.state === 'gameover' || fireCooldown > 0 || G.holstered) return;
   const w = WEAPONS[G.weapon], st = gunState();
   if (st.chamber !== 'live') {
     // Click. Nothing in the chamber.
@@ -1656,7 +1658,7 @@ function thiefLogic(e, dt) {
   } else {
     let best = null, bestD = Infinity;
     for (const s of G.scraps) {
-      if (s.heldBy || s.carriedBy || s.feeding > 0) continue;
+      if (s.heldBy || s.carriedBy || s.feeding > 0 || s.stored) continue;
       const d = Math.hypot(s.mesh.position.x - p.x, s.mesh.position.z - p.z);
       if (d < bestD) { best = s; bestD = d; }
     }
@@ -1847,6 +1849,7 @@ function spawnScrap(pos, value, gold) {
 }
 
 function removeScrap(s) {
+  if (s.stored) G.bag = G.bag.filter(b => b !== s);
   scene.remove(s.mesh);
   s.mesh.removeFromParent();
   s.tex.dispose();
@@ -1893,6 +1896,7 @@ function rejectScrap(s) {
 const handWorld = new THREE.Vector3();
 function updateScraps(dt) {
   for (const s of [...G.scraps]) {
+    if (s.stored) continue;
     s.t += dt;
     if (s.feeding > 0) {
       s.feeding -= dt;
@@ -1927,7 +1931,7 @@ function updateScraps(dt) {
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
 
   // Open the hatch when logged scrap comes near it, shut it otherwise
-  const wantOpen = G.scraps.some(sc => sc.logged && sc.feeding <= 0 &&
+  const wantOpen = G.scraps.some(sc => sc.logged && !sc.stored && sc.feeding <= 0 &&
     Math.hypot(sc.mesh.getWorldPosition(handWorld).x - HOPPER.x, handWorld.z - HOPPER.z) < 2.5);
   const before = hatch.open;
   hatch.open = THREE.MathUtils.clamp(hatch.open + (wantOpen ? 5 : -3) * dt, 0, 1);
@@ -2005,7 +2009,7 @@ function startWave() {
   if (G.state === 'gameover') { restart(); return; }
   if (G.state !== 'intermission') return;
   if (G.offer) answerDare(false, true); // starting without answering counts as declining
-  const left = G.scraps.filter(s => !s.heldBy && s.feeding <= 0);
+  const left = G.scraps.filter(s => !s.heldBy && !s.stored && s.feeding <= 0); // the satchel keeps scrap safe
   if (left.length) {
     ledger.observe('lostScrap', { count: left.length });
     left.forEach(removeScrap);
@@ -2158,10 +2162,11 @@ function restart() {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
-    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null,
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [],
   });
   deathPanel.visible = false;
   map.calm();
+  mountGun();
   showWagerButtons(false);
   equip('pistol');
   startBtn.set('START WAVE', true);
@@ -2176,11 +2181,11 @@ const modelFactory = new XRControllerModelFactory();
 const laserMat = new THREE.LineBasicMaterial({ color: 0xffcf6a });
 
 // Wrist display on the left hand
-const wrist = art.makeScreen(0.13, 0.07, 384, 207);
+const wrist = art.makeScreen(0.13, 0.1, 384, 296);
 let wristTimer = 0, wristKey = '';
 function drawWrist() {
   const g = wrist.ctx;
-  g.fillStyle = '#0a0403'; g.fillRect(0, 0, 384, 207);
+  g.fillStyle = '#0a0403'; g.fillRect(0, 0, 384, 296);
   g.fillStyle = '#2a0f0b'; g.fillRect(16, 16, 352, 40);
   g.fillStyle = G.health > 35 ? '#ff6a2a' : '#ff1a0a'; g.fillRect(16, 16, 352 * Math.max(0, G.health) / G.maxHealth, 40);
   g.fillStyle = '#ffd8c0'; g.font = 'bold 30px monospace'; g.textBaseline = 'top';
@@ -2188,7 +2193,16 @@ function drawWrist() {
   g.fillText(`${G.credits} CR`, 16, 76);
   g.fillText(`WAVE ${G.wave}`, 16, 120);
   g.fillStyle = '#9a6a5a'; g.font = '24px monospace';
-  g.fillText(`${WEAPONS[G.weapon].name} ${ammoText()}`, 16, 166);
+  g.fillText(G.holstered ? `${WEAPONS[G.weapon].name} HOLSTERED` : `${WEAPONS[G.weapon].name} ${ammoText()}`, 16, 166);
+  // satchel: every barcode you're carrying (green once logged, top piece first)
+  g.fillStyle = '#2a0f0b'; g.fillRect(8, 198, 368, 2);
+  g.fillStyle = '#ffcf6a'; g.font = 'bold 20px monospace';
+  g.fillText(`SATCHEL ${G.bag.length}/${BAG_MAX}`, 16, 206);
+  [...G.bag].reverse().forEach((sc, i) => {
+    g.fillStyle = sc.logged ? '#6aff8a' : (i === 0 ? '#ffd8c0' : '#9a6a5a');
+    g.font = (i === 0 ? 'bold ' : '') + '20px monospace';
+    g.fillText(sc.code, 16 + (i % 4) * 92, 234 + Math.floor(i / 4) * 28);
+  });
   if (G.dare) {
     g.fillStyle = '#ffcf6a'; g.font = 'bold 22px monospace';
     g.fillText('WAGER', 220, 80);
@@ -2222,7 +2236,7 @@ const hands = [0, 1].map((i) => {
   grip.addEventListener('disconnected', () => { release(hand); hand.inputSource = null; });
   grip.addEventListener('selectstart', () => {
     if (hand.hoverButton) { pressButton(hand.hoverButton, hand); return; }
-    if (hand.side === 'right') { hand.triggerDown = true; shootFromHand(hand); }
+    if (hand.side === 'right' && !G.holstered) { hand.triggerDown = true; shootFromHand(hand); }
   });
   grip.addEventListener('selectend', () => { hand.triggerDown = false; });
   grip.addEventListener('squeezestart', () => grab(hand));
@@ -2294,8 +2308,87 @@ leftHand.root.visible = false;
 const rightHandModel = buildHand('right');
 gunKick.add(rightHandModel.root);
 // Rotate hand space onto the gun: back of hand faces right, knuckles run down the grip
-rightHandModel.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, -1, 0), V3(1, 0, 0), V3(0, 0, 1)));
-rightHandModel.root.position.set(0.026, -0.065, 0.155);
+const GUN_HAND_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, -1, 0), V3(1, 0, 0), V3(0, 0, 1)));
+const GUN_HAND_POS = V3(0.026, -0.065, 0.155);
+rightHandModel.root.quaternion.copy(GUN_HAND_Q);
+rightHandModel.root.position.copy(GUN_HAND_POS);
+
+// ---- Holster on your right hip ----
+const holster = new THREE.Group();
+holster.visible = false;
+scene.add(holster);
+{
+  const leather = art.lit({ color: 0x3a2418 });
+  const hb = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), leather); m.position.set(x, y, z); holster.add(m); };
+  hb(0.07, 0.24, 0.02, 0, -0.04, -0.05); hb(0.07, 0.24, 0.02, 0, -0.04, 0.05); hb(0.02, 0.24, 0.1, 0.035, -0.04, 0); // open-topped sleeve
+  hb(0.09, 0.03, 0.12, 0, 0.09, 0);                                                                              // rim
+}
+const holsterMount = new THREE.Group();
+holsterMount.position.set(0, 0.11, 0);
+holsterMount.rotation.x = -Math.PI / 2; // barrel pointing down into the holster
+holster.add(holsterMount);
+const holsterWorld = new THREE.Vector3(), hipFwd = new THREE.Vector3(), hipRight = new THREE.Vector3();
+function updateHolster() {
+  holster.visible = renderer.xr.isPresenting;
+  if (!holster.visible) return;
+  camera.getWorldPosition(camWorld);
+  camera.getWorldDirection(hipFwd); hipFwd.y = 0;
+  if (hipFwd.lengthSq() < 0.001) hipFwd.set(0, 0, -1);
+  hipFwd.normalize();
+  hipRight.crossVectors(hipFwd, THREE.Object3D.DEFAULT_UP);
+  holster.position.copy(camWorld).addScaledVector(hipFwd, 0.02).addScaledVector(hipRight, 0.24);
+  holster.position.y = camWorld.y - 0.62;
+  holster.rotation.y = Math.atan2(-hipFwd.x, -hipFwd.z);
+  holster.getWorldPosition(holsterWorld);
+}
+function nearHolster(hand) {
+  hand.grip.getWorldPosition(handWorld);
+  return handWorld.distanceTo(holsterWorld) < 0.25;
+}
+function toggleHolster() {
+  G.holstered = !G.holstered;
+  G.twoHanded = false;
+  for (const h of hands) h.gunGrab = null;
+  mountGun();
+  noise(G.holstered ? 1500 : 2500, 0.08, 0.2); tone(G.holstered ? 300 : 500, 0.06, 0.1, 'square');
+  pulse(rightHand(), 0.5, 40);
+  drawWrist();
+}
+
+// ---- Scrap satchel on your back: reach over your shoulder to store or take out ----
+const BAG_MAX = 8;
+const bagWorld = new THREE.Vector3(), bagFwd = new THREE.Vector3();
+function updateBagPoint() {
+  camera.getWorldPosition(camWorld);
+  camera.getWorldDirection(bagFwd); bagFwd.y = 0;
+  if (bagFwd.lengthSq() < 0.001) bagFwd.set(0, 0, -1);
+  bagFwd.normalize();
+  bagWorld.copy(camWorld).addScaledVector(bagFwd, -0.2);
+  bagWorld.y -= 0.1;
+}
+function nearBag(pos) { return pos.distanceTo(bagWorld) < 0.32; }
+function storeScrap(sc) {
+  if (G.bag.length >= BAG_MAX) return false;
+  sc.stored = true;
+  sc.flying = false; sc.desktopFly = false;
+  sc.mesh.removeFromParent();
+  G.bag.push(sc);
+  noise(2600, 0.18, 0.15); tone(420, 0.08, 0.06, 'triangle', 300); // zip
+  drawWrist();
+  return true;
+}
+function takeFromBag(hand) {
+  const sc = G.bag.pop();
+  if (!sc) return;
+  sc.stored = false;
+  hand.grip.getWorldPosition(handWorld);
+  sc.mesh.position.copy(handWorld);
+  scene.add(sc.mesh);
+  hand.history = [];
+  attachScrap(sc, hand);
+  noise(2600, 0.15, 0.12);
+  drawWrist();
+}
 
 // Stat display worn like a watch on the back of the left wrist
 const strap = box(0.066, 0.049, 0.022, 0, -0.002, 0.04, gloveArmor, leftHand.hand);
@@ -2329,14 +2422,40 @@ function updateHands(dt) {
     poseHand(leftHand, busy ? 0.9 : (pad[0]?.value ?? 0) * 0.9 + 0.1, busy ? 1 : (pad[1]?.value ?? 0) * 0.85 + 0.15, dt);
   }
   const rh = rightHand();
-  const trig = rh?.inputSource?.gamepad?.buttons?.[0]?.value ?? 0;
-  poseHand(rightHandModel, 0.35 + trig * 0.35, 1, dt);
+  const rpad = rh?.inputSource?.gamepad?.buttons ?? [];
+  if (G.holstered && rh) {
+    // Gun away: a free right hand on the controller, mirroring the left
+    if (rightHandModel.root.parent !== rh.grip) rh.grip.add(rightHandModel.root);
+    rh.ray.getWorldQuaternion(rayQ2);
+    rh.grip.getWorldQuaternion(gripInv).invert();
+    handFwd.set(0, 0, -1).applyQuaternion(rayQ2).applyQuaternion(gripInv);
+    handBack.set(1, 0, 0);                          // back of the right hand faces outward
+    handFwd.addScaledVector(handBack, -handFwd.dot(handBack)).normalize();
+    handZ.copy(handFwd).negate();
+    handX.crossVectors(handBack, handZ);
+    basisM.makeBasis(handX, handBack, handZ);
+    rightHandModel.root.quaternion.setFromRotationMatrix(basisM);
+    rightHandModel.root.position.copy(handZ).multiplyScalar(0.075).addScaledVector(handBack, 0.03);
+    const busy = !!rh.held;
+    poseHand(rightHandModel, busy ? 0.9 : (rpad[0]?.value ?? 0) * 0.9 + 0.1, busy ? 1 : (rpad[1]?.value ?? 0) * 0.85 + 0.15, dt);
+  } else {
+    if (rightHandModel.root.parent !== gunKick) {
+      gunKick.add(rightHandModel.root);
+      rightHandModel.root.quaternion.copy(GUN_HAND_Q);
+      rightHandModel.root.position.copy(GUN_HAND_POS);
+    }
+    poseHand(rightHandModel, 0.35 + (rpad[0]?.value ?? 0) * 0.35, 1, dt);
+  }
 }
 
 
 function mountGun() {
   const rh = rightHand();
-  if (renderer.xr.isPresenting && rh) {
+  if (G.holstered) {
+    holsterMount.add(gun);
+    gun.position.set(0, 0, 0);
+    gun.rotation.set(0, 0, 0);
+  } else if (renderer.xr.isPresenting && rh) {
     rh.ray.add(gun);
     gun.position.set(0, -0.02, 0.06);
     gun.rotation.set(0, 0, 0);
@@ -2394,15 +2513,22 @@ function grab(hand) {
     if (handWorld.distanceTo(camWorld) < 0.45) { hand.faceGrab = true; pulse(hand, 0.8, 60); return; }
   }
   if (hand.held || hand.item || hand.gunGrab) return;
+  // Right hand at your hip: holster or draw the gun
+  if (hand === rightHand() && renderer.xr.isPresenting && nearHolster(hand)) { toggleHolster(); return; }
   if (gunGrab(hand)) return;
   hand.grip.getWorldPosition(handWorld);
   let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
-    if (s.feeding > 0 || s.carriedBy) continue;
+    if (s.feeding > 0 || s.carriedBy || s.stored) continue;
     const d = s.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(handWorld);
     if (d < bestD) { best = s; bestD = d; }
   }
-  if (!best) return;
+  if (!best) {
+    // Reaching over your shoulder: take the top piece out of the satchel
+    updateBagPoint();
+    if (G.bag.length && nearBag(handWorld)) takeFromBag(hand);
+    return;
+  }
   best.flying = false;
   best.desktopFly = false;
   hand.history = [];
@@ -2418,6 +2544,12 @@ function release(hand) {
   hand.held = null;
   s.heldBy = null;
   scene.attach(s.mesh);
+  // Let go over your shoulder: into the satchel
+  updateBagPoint();
+  if (nearBag(s.mesh.position)) {
+    if (storeScrap(s)) return;
+    tone(150, 0.15, 0.1, 'square'); // satchel full
+  }
   if (inHopper(s.mesh.position)) { feedHopper(s); return; }
   const h = hand.history;
   s.vel.set(0, 0, 0);
@@ -2509,9 +2641,9 @@ function updateHand(hand, dt) {
   }
   updatePointer(hand);
   const isGunHand = hand === rightHand();
-  if (hand.triggerDown && isGunHand && WEAPONS[G.weapon].auto) shootFromHand(hand);
+  if (hand.triggerDown && isGunHand && !G.holstered && WEAPONS[G.weapon].auto) shootFromHand(hand);
 
-  if (isGunHand) {
+  if (isGunHand && !G.holstered) {
     // A drops the magazine, B racks / pumps / releases the slide
     const btns = hand.inputSource.gamepad?.buttons ?? [];
     const a = !!btns[4]?.pressed, b = !!btns[5]?.pressed;
@@ -2565,13 +2697,13 @@ function desktopClick(cx, cy) {
   mouse.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
   raycaster.far = 8;
-  const targets = [...buttons.filter(b => isShown(b.mesh)).map(b => b.mesh), ...G.scraps.filter(s => !s.heldBy && !s.carriedBy && s.feeding <= 0).map(s => s.mesh)];
+  const targets = [...buttons.filter(b => isShown(b.mesh)).map(b => b.mesh), ...G.scraps.filter(s => !s.heldBy && !s.carriedBy && !s.stored && s.feeding <= 0).map(s => s.mesh)];
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (hit?.object.userData.button) { pressButton(hit.object.userData.button, null); return; }
   if (hit?.object.userData.scrap) {
     const s = hit.object.userData.scrap;
-    setTermMessage(`SCRAP CODE ${s.code}`, '#ffcf6a');
-    if (s.logged) s.desktopFly = true;
+    if (s.logged) { s.desktopFly = true; return; }
+    setTermMessage(storeScrap(s) ? `BAGGED ${s.code}` : 'SATCHEL FULL', '#ffcf6a');
     return;
   }
   const origin = new THREE.Vector3(); camera.getWorldPosition(origin);
@@ -2583,6 +2715,16 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Enter') pressKey('ENT');
   else if (e.key === 'Backspace') pressKey('CLR');
   else if (e.key === 'r' || e.key === 'R') quickReload();
+  else if (e.key === 'h' || e.key === 'H') toggleHolster();
+  else if (e.key === 'f' || e.key === 'F') {
+    // feed every logged piece in the satchel to the hopper
+    camera.getWorldPosition(camWorld);
+    for (const sc of G.bag.filter(b => b.logged)) {
+      G.bag = G.bag.filter(b => b !== sc);
+      sc.stored = false; sc.mesh.position.copy(camWorld); scene.add(sc.mesh); sc.desktopFly = true;
+    }
+    drawWrist();
+  }
   else if ((e.key === 'e' || e.key === 'E') && G.faceHugger && ++G.facePulls >= 4) ripOffFace(null); // desktop: tap E to pull it off
 });
 
@@ -2684,7 +2826,7 @@ renderer.setAnimationLoop(() => {
         tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120);
       }
     }
-    const key = `${Math.ceil(G.health)}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
+    const key = `${Math.ceil(G.health)}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.holstered}|${G.bag.map(b => b.code + b.logged).join(',')}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
     if (key !== wristKey) { wristKey = key; drawWrist(); drawTerminal(); }
     wristTimer = 0.25;
   }
@@ -2695,7 +2837,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, latchFace, ripOffFace, roar, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
