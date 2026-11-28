@@ -8,27 +8,40 @@ import * as art from './art.js';
 // Settings
 // =====================================================================
 const ARENA_R = 12;          // wall radius
-const PLAY_R = 10;           // how far you can teleport
+const PLAY_R = 10;           // how far from the centre you can walk
 const GRAVITY = 9.8;
 const SNAP_ANGLE = Math.PI / 6;
-const ARC_POINTS = 40;
+const MOVE_SPEED = 2.4;      // metres per second with the left stick
 const MAX_ALIVE = 10;
 const GRAB_REACH = 0.2;      // metres between your hand and the scrap
 const HOVER_Y = 1.0;         // height loose scrap floats at
 const THROW_BOOST = 1.2;     // throws feel weak in VR without a small boost
 
 const WEAPONS = {
-  pistol:  { name: 'PISTOL',  price: 0,   cooldown: 0.28, damage: 1,    pellets: 1, spread: 0.004, auto: false, pitch: 900 },
-  shotgun: { name: 'SHOTGUN', price: 70,  cooldown: 0.85, damage: 1,    pellets: 7, spread: 0.07,  auto: false, pitch: 260 },
-  rifle:   { name: 'RIFLE',   price: 160, cooldown: 0.1,  damage: 0.75, pellets: 1, spread: 0.015, auto: true,  pitch: 1500 },
+  pistol:  { name: 'PISTOL',  price: 0,   cooldown: 0.28, damage: 1,    pellets: 1, spread: 0.004, auto: false, pitch: 900,  mag: 10, reload: 1.0 },
+  shotgun: { name: 'SHOTGUN', price: 70,  cooldown: 0.85, damage: 1,    pellets: 7, spread: 0.07,  auto: false, pitch: 260,  mag: 5,  reload: 1.6 },
+  rifle:   { name: 'RIFLE',   price: 160, cooldown: 0.1,  damage: 0.75, pellets: 1, spread: 0.015, auto: true,  pitch: 1500, mag: 30, reload: 1.4 },
 };
 const REPAIR = { price: 40, amount: 50 };
+// Upgrades apply to every weapon. 3 levels each; the cost is base x next level.
+const UPGRADES = {
+  damage: { name: 'DMG',  label: 'damage upgrade',    base: 90, max: 3 },
+  rate:   { name: 'RATE', label: 'fire rate upgrade', base: 80, max: 3 },
+  mag:    { name: 'MAG',  label: 'magazine upgrade',  base: 60, max: 3 },
+};
+function magSize(w) { return Math.round(WEAPONS[w].mag * (1 + 0.5 * G.upgrades.mag)); }
+const freshAmmo = () => ({ pistol: 10, shotgun: 5, rifle: 30 });
+const freshWaveStats = () => ({ longKills: 0, multiKills: 0, logged: 0, moved: 0 });
+const freshStats = () => ({ kills: 0, sold: 0, earned: 0, shots: 0, hits: 0 });
 
 const ENEMY_TYPES = {
   crawler: { hp: 2,  speed: 2.3,  dps: 8,  value: 8,  reach: 0.9 },
   husk:    { hp: 5,  speed: 1.25, dps: 14, value: 14, reach: 1.0 },
   drone:   { hp: 3,  speed: 1.8,  dps: 10, value: 12, reach: 1.0, fly: 1.7 },
   brute:   { hp: 16, speed: 0.9,  dps: 28, value: 45, reach: 1.4 },
+  spitter: { hp: 3,  speed: 1.4,  dps: 6,  value: 15, reach: 0.9, ranged: { range: 7, cooldown: 2.8, speed: 5, damage: 12, burst: 1, muzzle: 0.9 } },
+  thief:   { hp: 2,  speed: 3.0,  dps: 4,  value: 10, reach: 0.9, thief: true },
+  boss:    { hp: 60, speed: 0.7,  dps: 35, value: 25, reach: 1.9, ranged: { range: 14, cooldown: 3.2, speed: 4.5, damage: 10, burst: 3, muzzle: 3.2 }, boss: true },
 };
 
 // =====================================================================
@@ -40,6 +53,9 @@ const G = {
   owned: { pistol: true, shotgun: false, rifle: false }, weapon: 'pistol',
   enemies: [], scraps: [], spawnQueue: [], spawnTimer: 0, speedMul: 1, waveTime: 0,
   entry: '', killTimes: [], damageFlash: 0, idleTime: 0,
+  ammo: freshAmmo(), reloading: 0, reloadWeapon: 'pistol', upgrades: { damage: 0, rate: 0, mag: 0 },
+  projectiles: [], offer: null, dare: null, boss: null,
+  waveStats: freshWaveStats(), stats: freshStats(),
 };
 
 // =====================================================================
@@ -73,8 +89,9 @@ scene.add(deskLight);
 // =====================================================================
 // Sound: tiny synth, no audio files
 // =====================================================================
-let ac = null, noiseBuf = null;
+let ac = null, noiseBuf = null, audioUnlocked = false, droneNodes = null;
 function audio() {
+  audioUnlocked = true;
   if (!ac) {
     ac = new AudioContext();
     noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.6, ac.sampleRate);
@@ -115,6 +132,7 @@ function startDrone() {
     gn.gain.value = 0.05;
     o1.connect(f); o2.connect(f); f.connect(gn).connect(ac.destination);
     o1.start(); o2.start();
+    droneNodes = { o1, o2, gn, f };
   } catch { /* optional */ }
 }
 
@@ -136,6 +154,16 @@ const ring = new THREE.Mesh(
 );
 ring.position.y = 0.01;
 scene.add(ring);
+
+// Glowing cracks in the floor; they burn brighter as the Ledger gets angrier
+const crackMat = new THREE.MeshBasicMaterial({ color: 0x5a0a02 });
+for (let i = 0; i < 18; i++) {
+  const a = Math.random() * Math.PI * 2, r0 = 3.4 + Math.random() * 6, len = 0.6 + Math.random() * 1.8;
+  const crack = new THREE.Mesh(new THREE.PlaneGeometry(0.05 + Math.random() * 0.05, len).rotateX(-Math.PI / 2), crackMat);
+  crack.position.set(Math.sin(a) * r0, 0.012, Math.cos(a) * r0);
+  crack.rotation.y = a + (Math.random() - 0.5) * 1.2;
+  scene.add(crack);
+}
 
 const wallTex = art.wallTexture();
 wallTex.repeat.set(8, 3);
@@ -218,11 +246,35 @@ const ledgerScreen = art.makeScreen(7.5, 2.5, 1024, 342);
 ledgerScreen.mesh.position.set(0, 4.4, -10.9);
 scene.add(ledgerScreen.mesh);
 
-const speech = { queue: [], text: '', shown: 0, hold: 0, lastDrawn: -1 };
+const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };
 function speak(text) {
+  speech.last = text;
   speech.queue.push(text);
-  if (speech.queue.length > 3) speech.queue.shift();
+  if (speech.queue.length > 4) speech.queue.shift();
 }
+
+// The Ledger's voice: the browser's built-in speech, pitched down.
+// If the headset has no speech voices it falls back to the chirps.
+let ledgerVoice = null;
+function pickVoice() {
+  try {
+    const voices = speechSynthesis.getVoices();
+    ledgerVoice = voices.find(v => /^en/i.test(v.lang) && /male|david|daniel|fred|george|guy/i.test(v.name))
+      ?? voices.find(v => /^en/i.test(v.lang)) ?? voices[0] ?? null;
+  } catch { ledgerVoice = null; }
+}
+const hasSpeech = 'speechSynthesis' in window;
+if (hasSpeech) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function voice(text) {
+  if (!hasSpeech || !audioUnlocked) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    if (ledgerVoice) u.voice = ledgerVoice;
+    u.pitch = 0.2; u.rate = 0.85; u.volume = 1;
+    speechSynthesis.speak(u);
+  } catch { /* voice is optional */ }
+}
+function voiceBusy() { try { return hasSpeech && speechSynthesis.speaking; } catch { return false; } }
 
 const ledger = new Ledger(speak);
 
@@ -262,13 +314,17 @@ function updateSpeech(dt) {
   if (speech.shown < speech.text.length) {
     const before = Math.floor(speech.shown);
     speech.shown = Math.min(speech.text.length, speech.shown + dt * 38);
-    if (Math.floor(speech.shown) !== before && before % 3 === 0) tone(90 + Math.random() * 60, 0.05, 0.05, 'sawtooth');
-  } else if (speech.hold > 0) {
+    const chirpVol = ledgerVoice && audioUnlocked ? 0.015 : 0.05;
+    if (Math.floor(speech.shown) !== before && before % 3 === 0) tone(90 + Math.random() * 60, 0.05, chirpVol, 'sawtooth');
+  } else if (speech.hold > 0 || (voiceBusy() && speech.wait < 12)) {
     speech.hold -= dt;
+    speech.wait += dt;
   } else if (speech.queue.length) {
     speech.text = speech.queue.shift();
     speech.shown = 0;
     speech.hold = 3.5;
+    speech.wait = 0;
+    voice(speech.text);
   }
   screenTimer -= dt;
   if (screenTimer <= 0) { drawLedgerScreen(); screenTimer = 1 / 12; }
@@ -349,8 +405,14 @@ keyLayout.forEach((k, i) => {
   btn.draw();
   place(terminal.deck, btn, -0.27 + col * 0.092, 0.035 - row * 0.092);
 });
-const startBtn = place(terminal.deck, art.makeButton(0.26, 0.2, 'START WAVE', () => startWave(), buttons), 0.18, -0.1);
+const startBtn = place(terminal.deck, art.makeButton(0.26, 0.13, 'START WAVE', () => startWave(), buttons), 0.18, -0.02);
 startBtn.accent = '#5a1408'; startBtn.draw();
+// Wager buttons appear when the Ledger offers a dare
+const acceptBtn = place(terminal.deck, art.makeButton(0.125, 0.08, 'ACCEPT', () => answerDare(true), buttons), 0.115, -0.17);
+const declineBtn = place(terminal.deck, art.makeButton(0.125, 0.08, 'DECLINE', () => answerDare(false), buttons), 0.245, -0.17);
+acceptBtn.accent = '#1f3a14'; acceptBtn.draw();
+function showWagerButtons(on) { acceptBtn.mesh.visible = declineBtn.mesh.visible = on; }
+showWagerButtons(false);
 
 function pressKey(k) {
   if (k === 'CLR') { G.entry = ''; setTermMessage('ENTER SCRAP CODE'); return; }
@@ -374,6 +436,7 @@ function submitCode() {
   art.drawBarcode(s.canvas, s.code, { gold: s.gold, logged: true });
   s.tex.needsUpdate = true;
   setTermMessage(`LOGGED ${code}: FEED HOPPER`, '#6aff8a');
+  if (G.state === 'wave') G.waveStats.logged++;
   tone(660, 0.08, 0.12); setTimeout(() => tone(990, 0.12, 0.12), 90);
   ledger.observe('registered', { code });
 }
@@ -439,6 +502,10 @@ const equipButtons = {};
 ['pistol', 'shotgun', 'rifle'].forEach((w, i) => {
   equipButtons[w] = place(shop.deck, art.makeButton(0.3, 0.085, '', () => equip(w), buttons), 0.18, 0.03 - i * 0.1);
 });
+const upgradeButtons = {};
+['damage', 'rate', 'mag'].forEach((u, i) => {
+  upgradeButtons[u] = place(shop.deck, art.makeButton(0.21, 0.07, '', () => buyUpgrade(u), buttons), -0.23 + i * 0.23, -0.265);
+});
 
 let shopTimer = 0;
 function drawShop() {
@@ -461,6 +528,21 @@ function drawShop() {
   for (const w of ['pistol', 'shotgun', 'rifle']) {
     equipButtons[w].set(G.weapon === w ? `> ${WEAPONS[w].name}` : WEAPONS[w].name, G.owned[w] && G.weapon !== w);
   }
+  for (const [u, spec] of Object.entries(UPGRADES)) {
+    const lvl = G.upgrades[u], cost = price(spec.base * (lvl + 1));
+    upgradeButtons[u].set(lvl >= spec.max ? `${spec.name} MAX` : `${spec.name}${lvl + 1} ${cost}`, lvl < spec.max && G.credits >= cost);
+  }
+}
+
+function buyUpgrade(u) {
+  const spec = UPGRADES[u], lvl = G.upgrades[u], cost = price(spec.base * (lvl + 1));
+  if (lvl >= spec.max || G.credits < cost) return;
+  G.credits -= cost;
+  G.upgrades[u]++;
+  if (u === 'mag') for (const w of Object.keys(WEAPONS)) G.ammo[w] = magSize(w);
+  tone(330, 0.15, 0.15); setTimeout(() => tone(660, 0.2, 0.15), 120);
+  ledger.observe('bought', { item: spec.label });
+  drawShop(); drawTerminal();
 }
 
 function buy(item) {
@@ -513,9 +595,50 @@ flash.position.z = -0.1;
 flash.visible = false;
 gun.add(flash);
 
+// Ammo counter on top of the gun, facing you
+const ammoScreen = art.makeScreen(0.06, 0.03, 128, 64);
+ammoScreen.mesh.position.set(0, 0.065, 0.08);
+ammoScreen.mesh.rotation.x = -0.5;
+gun.add(ammoScreen.mesh);
+let ammoShown = '';
+function drawAmmo() {
+  const g = ammoScreen.ctx;
+  g.fillStyle = '#0a0403'; g.fillRect(0, 0, 128, 64);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const ammo = G.ammo[G.weapon];
+  if (G.reloading > 0) {
+    g.fillStyle = '#ffcf6a'; g.font = 'bold 30px monospace'; g.fillText('RELOAD', 64, 34);
+  } else {
+    g.fillStyle = ammo === 0 ? '#ff1a0a' : ammo <= magSize(G.weapon) * 0.25 ? '#ff8a2a' : '#ffd8c0';
+    g.font = 'bold 44px monospace'; g.fillText(ammo === 0 ? 'EMPTY' : String(ammo), 64, 34);
+  }
+  ammoScreen.refresh();
+}
+
+// Reload: press A, or point the gun at the floor
+function startReload() {
+  if (G.reloading > 0 || G.state === 'gameover' || G.ammo[G.weapon] >= magSize(G.weapon)) return;
+  G.reloading = WEAPONS[G.weapon].reload / (1 + 0.15 * G.upgrades.rate);
+  G.reloadWeapon = G.weapon;
+  noise(3000, 0.06, 0.2); tone(300, 0.08, 0.1, 'square', 150); // magazine out
+  pulse(rightHand(), 0.3, 30);
+}
+function updateReload(dt) {
+  const tilt = G.reloading > 0 ? 0.6 : 0;
+  gun.rotation.x += (tilt - gun.rotation.x) * Math.min(1, dt * 12);
+  if (G.reloading <= 0) return;
+  G.reloading -= dt;
+  if (G.reloading <= 0) {
+    G.ammo[G.reloadWeapon] = magSize(G.reloadWeapon);
+    noise(4000, 0.05, 0.25); tone(500, 0.06, 0.12); // magazine in
+    pulse(rightHand(), 0.5, 40);
+  }
+}
+
 function equip(w) {
   if (!G.owned[w]) return;
   G.weapon = w;
+  G.reloading = 0;
   for (const [name, model] of Object.entries(gunModels)) model.visible = name === w;
   tone(200, 0.06, 0.1);
   drawShop();
@@ -542,15 +665,22 @@ let flashTime = 0;
 const shotDir = new THREE.Vector3(), shotEnd = new THREE.Vector3();
 
 function fire(origin, dir, hand) {
-  if (G.state === 'gameover' || fireCooldown > 0) return;
+  if (G.state === 'gameover' || fireCooldown > 0 || G.reloading > 0) return;
   const w = WEAPONS[G.weapon];
-  fireCooldown = w.cooldown;
+  if (G.ammo[G.weapon] <= 0) { tone(1800, 0.03, 0.08); fireCooldown = 0.25; return; } // dry click
+  G.ammo[G.weapon]--;
+  G.stats.shots++;
+  fireCooldown = w.cooldown / (1 + 0.2 * G.upgrades.rate);
+  const dmg = w.damage * (1 + 0.25 * G.upgrades.damage);
   flashTime = 0.04;
   noise(w.pitch * 3, 0.12 + (G.weapon === 'shotgun' ? 0.2 : 0), 0.35);
   tone(w.pitch / 4, 0.08, 0.15, 'square', w.pitch / 10);
   if (hand) pulse(hand, G.weapon === 'shotgun' ? 1 : 0.5, G.weapon === 'shotgun' ? 90 : 40);
   ledger.observe('shot');
-  const hitboxes = G.enemies.map(e => e.hitbox);
+  // Enemies and their projectiles can both be shot
+  const targets = [];
+  for (const e of G.enemies) targets.push(...e.hitboxes);
+  for (const pr of G.projectiles) targets.push(pr.mesh);
   let hitAny = false;
   for (let i = 0; i < w.pellets; i++) {
     shotDir.copy(dir);
@@ -560,17 +690,19 @@ function fire(origin, dir, hand) {
     shotDir.normalize();
     raycaster.set(origin, shotDir);
     raycaster.far = 40;
-    const hit = raycaster.intersectObjects(hitboxes, false)[0];
+    const hit = raycaster.intersectObjects(targets, false)[0];
     if (hit) {
       shotEnd.copy(hit.point);
-      damageEnemy(hit.object.userData.enemy, w.damage);
+      const ud = hit.object.userData;
+      if (ud.projectile) destroyProjectile(ud.projectile, true);
+      else damageEnemy(ud.enemy, dmg, ud.weak);
       hitAny = true;
     } else {
       shotEnd.copy(origin).addScaledVector(shotDir, 30);
     }
     tracer(origin, shotEnd);
   }
-  if (hitAny) ledger.observe('hit');
+  if (hitAny) { ledger.observe('hit'); G.stats.hits++; }
 }
 
 // =====================================================================
@@ -623,8 +755,48 @@ function buildEnemy(type) {
     parts.halo = halo;
     add(new THREE.SphereGeometry(0.08, 10, 8), eyeMat, 0, 0, 0.2);
     hitbox = add(new THREE.SphereGeometry(0.4, 8, 6), hitboxMat, 0, 0, 0);
+  } else if (type === 'spitter') {
+    // Squat thing with a glowing sac that swells before it spits
+    add(new THREE.BoxGeometry(0.5, 0.45, 0.6), body, 0, 0.55, 0);
+    parts.sacMat = new THREE.MeshBasicMaterial({ color: 0x8a3a08 });
+    parts.sac = add(new THREE.SphereGeometry(0.26, 14, 10), parts.sacMat, 0, 0.9, -0.12);
+    add(new THREE.SphereGeometry(0.04, 8, 6), eyeMat, -0.1, 0.7, 0.31);
+    add(new THREE.SphereGeometry(0.04, 8, 6), eyeMat, 0.1, 0.7, 0.31);
+    parts.legs = [];
+    for (const sx of [-1, 1]) for (const sz of [-0.2, 0.2]) parts.legs.push(add(new THREE.BoxGeometry(0.06, 0.4, 0.06), body, sx * 0.25, 0.2, sz));
+    hitbox = add(new THREE.BoxGeometry(0.7, 1.0, 0.8), hitboxMat, 0, 0.6, 0);
+  } else if (type === 'thief') {
+    // Skinny, fast scavenger with a basket for stolen scrap
+    add(new THREE.BoxGeometry(0.22, 0.12, 0.45), body, 0, 0.32, 0);
+    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, -0.05, 0.36, 0.23);
+    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, 0.05, 0.36, 0.23);
+    const basket = add(new THREE.TorusGeometry(0.12, 0.015, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffb020 }), 0, 0.42, -0.05);
+    basket.rotation.x = Math.PI / 2;
+    parts.carry = new THREE.Object3D();
+    parts.carry.position.set(0, 0.47, -0.05);
+    group.add(parts.carry);
+    parts.legs = [];
+    for (const sx of [-1, 1]) for (const sz of [-0.15, 0.15]) {
+      const leg = add(new THREE.BoxGeometry(0.3, 0.025, 0.025), body, sx * 0.22, 0.24, sz);
+      leg.rotation.z = sx * 0.8; parts.legs.push(leg);
+    }
+    hitbox = add(new THREE.BoxGeometry(0.6, 0.5, 0.7), hitboxMat, 0, 0.3, 0);
+  } else if (type === 'boss') {
+    // THE AUDITOR: armoured hulk with a glowing weak core in its chest
+    add(new THREE.BoxGeometry(1.3, 1.5, 0.9), body, 0, 2.2, 0);
+    add(new THREE.BoxGeometry(0.9, 0.6, 0.7), body, 0, 1.25, 0);
+    add(new THREE.BoxGeometry(0.6, 0.45, 0.55), body, 0, 3.2, 0.1);
+    for (let i = 0; i < 5; i++) add(new THREE.SphereGeometry(0.05, 8, 6), eyeMat, -0.2 + i * 0.1, 3.25, 0.38);
+    parts.coreMat = new THREE.MeshBasicMaterial({ color: 0xffb020 });
+    parts.core = add(new THREE.SphereGeometry(0.2, 16, 12), parts.coreMat, 0, 2.2, 0.47);
+    parts.arms = [add(new THREE.BoxGeometry(0.3, 1.4, 0.3), body, -0.85, 2.0, 0.1), add(new THREE.BoxGeometry(0.3, 1.4, 0.3), body, 0.85, 2.0, 0.1)];
+    parts.legs = [add(new THREE.BoxGeometry(0.35, 1.0, 0.35), body, -0.35, 0.5, 0), add(new THREE.BoxGeometry(0.35, 1.0, 0.35), body, 0.35, 0.5, 0)];
+    hitbox = add(new THREE.BoxGeometry(1.6, 3.4, 1.0), hitboxMat, 0, 1.75, 0);
+    const weak = add(new THREE.SphereGeometry(0.28, 8, 6), hitboxMat, 0, 2.2, 0.5);
+    weak.userData.weak = true;
+    parts.extraHitboxes = [weak];
   }
-  return { group, hitbox, body, parts };
+  return { group, hitbox, hitboxes: [hitbox, ...(parts.extraHitboxes ?? [])], body, parts };
 }
 
 function spawnEnemy(type, gold) {
@@ -635,19 +807,42 @@ function spawnEnemy(type, gold) {
   const r = ARENA_R - 0.8;
   built.group.position.set(Math.sin(gate.angle) * r, spec.fly ?? 0, Math.cos(gate.angle) * r);
   scene.add(built.group);
+  const hp = spec.boss ? (G.boss?.hp ?? spec.hp) : spec.hp;
   const e = {
-    type, spec, ...built, hp: spec.hp, gold, t: Math.random() * 10, flash: 0,
+    type, spec, ...built, hp, maxHp: hp, gold, t: Math.random() * 10, flash: 0,
     speed: spec.speed * G.speedMul * (0.85 + Math.random() * 0.3),
+    fireT: 1.5 + Math.random() * 2, summonT: 10, coreFlash: 0, carrying: null,
   };
-  built.hitbox.userData.enemy = e;
+  for (const hb of built.hitboxes) hb.userData.enemy = e;
   G.enemies.push(e);
   noise(200, 0.4, 0.15);
+  tone(700 + Math.random() * 300, 0.35, 0.05, 'sawtooth', 160); // screech
+  if (spec.boss) {
+    e.bar = art.makeScreen(1.6, 0.14, 256, 24);
+    e.bar.mesh.position.set(0, 4.0, 0);
+    e.group.add(e.bar.mesh);
+    drawBossBar(e);
+    for (const g of gates) g.glow = 1;
+    for (let i = 0; i < 6; i++) setTimeout(() => tone(i % 2 ? 440 : 330, 0.3, 0.2, 'square'), i * 350); // klaxon
+  }
 }
 
-function damageEnemy(e, amount) {
+function drawBossBar(e) {
+  const g = e.bar.ctx;
+  g.fillStyle = '#1a0605'; g.fillRect(0, 0, 256, 24);
+  g.fillStyle = '#ff2a10'; g.fillRect(2, 2, 252 * Math.max(0, e.hp) / e.maxHp, 20);
+  e.bar.refresh();
+}
+
+function damageEnemy(e, amount, weak) {
   if (e.hp <= 0) return;
+  if (e.spec.boss) {
+    if (G.weapon === G.boss?.resist) amount *= 0.4; // built to resist your favourite
+    if (weak) { amount *= 3; e.coreFlash = 0.1; tone(1200, 0.06, 0.1); }
+  }
   e.hp -= amount;
   e.flash = 0.08;
+  if (e.bar) drawBossBar(e);
   if (e.hp <= 0) killEnemy(e);
 }
 
@@ -658,31 +853,170 @@ function killEnemy(e) {
   camera.getWorldPosition(camWorld);
   const distance = Math.hypot(e.group.position.x - camWorld.x, e.group.position.z - camWorld.z);
   ledger.observe('kill', { weapon: G.weapon, distance, recentKills: G.killTimes.length });
+  G.stats.kills++;
+  if (distance > 8) G.waveStats.longKills++;
+  if (G.killTimes.length >= 2) G.waveStats.multiKills++;
+  dropCarried(e);
   scene.remove(e.group);
   G.enemies.splice(G.enemies.indexOf(e), 1);
-  spawnGibs(e.group.position, e.type === 'brute' ? 14 : 7);
+  spawnGibs(e.group.position, e.spec.boss ? 30 : e.type === 'brute' ? 14 : 7);
   noise(500, 0.25, 0.3);
   tone(110, 0.25, 0.15, 'sawtooth', 40);
-  spawnScrap(e.group.position, e.spec.value * (e.gold ? 3 : 1), e.gold);
+  if (e.spec.boss) {
+    // The auditor bursts into a pile of gold scrap
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      spawnScrap(e.group.position.clone().add(new THREE.Vector3(Math.sin(a) * 0.6, 0, Math.cos(a) * 0.6)), e.spec.value * 3, true);
+    }
+    noise(200, 1.2, 0.4);
+    ledger.say('boss_killed');
+  } else {
+    spawnScrap(e.group.position, e.spec.value * (e.gold ? 3 : 1), e.gold);
+  }
+}
+
+// ---- Projectiles (spitters and the boss) ----
+const projGeo = new THREE.SphereGeometry(0.09, 10, 8);
+const projMat = new THREE.MeshBasicMaterial({ color: 0xffa020 });
+const projGlow = art.glowTexture('rgba(255,140,30,0.9)');
+function spawnProjectile(e, r) {
+  camera.getWorldPosition(camWorld);
+  const from = e.group.position.clone();
+  from.y += r.muzzle * e.group.scale.y;
+  from.addScaledVector(new THREE.Vector3(camWorld.x - from.x, 0, camWorld.z - from.z).normalize(), 0.5);
+  const mesh = new THREE.Mesh(projGeo, projMat);
+  mesh.position.copy(from);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: projGlow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  halo.scale.setScalar(0.5);
+  mesh.add(halo);
+  scene.add(mesh);
+  const target = camWorld.clone();
+  target.y -= 0.15;
+  const pr = { mesh, vel: target.sub(from).normalize().multiplyScalar(r.speed), damage: r.damage, life: 6, dead: false };
+  mesh.userData.projectile = pr;
+  G.projectiles.push(pr);
+  tone(220, 0.25, 0.1, 'sawtooth', 500);
+}
+function destroyProjectile(pr, shot) {
+  if (pr.dead) return;
+  pr.dead = true;
+  scene.remove(pr.mesh);
+  G.projectiles.splice(G.projectiles.indexOf(pr), 1);
+  if (shot) noise(1500, 0.12, 0.2);
+}
+function clearProjectiles() { for (const pr of [...G.projectiles]) destroyProjectile(pr); }
+function updateProjectiles(dt) {
+  camera.getWorldPosition(camWorld);
+  for (const pr of [...G.projectiles]) {
+    pr.life -= dt;
+    pr.mesh.position.addScaledVector(pr.vel, dt);
+    if (pr.mesh.position.distanceTo(camWorld) < 0.3) {
+      destroyProjectile(pr);
+      noise(300, 0.3, 0.3);
+      hurtPlayer(pr.damage);
+      continue;
+    }
+    if (pr.life <= 0 || pr.mesh.position.y < 0) destroyProjectile(pr);
+  }
+}
+
+function rangedLogic(e, dt) {
+  const r = e.spec.ranged;
+  e.fireT -= dt;
+  if (e.parts.sac) e.parts.sac.scale.setScalar(1 + Math.max(0, 0.6 - e.fireT) * 0.8); // swells before spitting
+  if (e.fireT <= 0) {
+    e.fireT = r.cooldown * (0.8 + Math.random() * 0.4);
+    for (let i = 0; i < r.burst; i++) setTimeout(() => { if (G.enemies.includes(e) && G.state === 'wave') spawnProjectile(e, r); }, i * 250);
+  }
+}
+
+// ---- Scavengers: steal loose scrap and run for a gate ----
+function thiefLogic(e, dt) {
+  const p = e.group.position;
+  let tx, tz;
+  if (e.carrying) {
+    const a = Math.atan2(p.x, p.z);
+    tx = Math.sin(a) * ARENA_R; tz = Math.cos(a) * ARENA_R;
+    if (Math.hypot(p.x, p.z) > ARENA_R - 1.0) { thiefEscape(e); return true; }
+  } else {
+    let best = null, bestD = Infinity;
+    for (const s of G.scraps) {
+      if (s.heldBy || s.carriedBy || s.feeding > 0) continue;
+      const d = Math.hypot(s.mesh.position.x - p.x, s.mesh.position.z - p.z);
+      if (d < bestD) { best = s; bestD = d; }
+    }
+    if (!best) return false; // nothing to steal: fight like the rest
+    if (bestD < 0.35) { stealScrap(e, best); return true; }
+    tx = best.mesh.position.x; tz = best.mesh.position.z;
+  }
+  const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
+  p.x += (dx / d) * e.speed * dt;
+  p.z += (dz / d) * e.speed * dt;
+  e.group.rotation.y = Math.atan2(dx, dz);
+  e.attacking = false;
+  return true;
+}
+function stealScrap(e, s) {
+  s.carriedBy = e;
+  s.flying = false;
+  s.desktopFly = false;
+  e.carrying = s;
+  e.parts.carry.add(s.mesh);
+  s.mesh.position.set(0, 0, 0);
+  s.mesh.rotation.set(-Math.PI / 2, 0, 0);
+  tone(900, 0.15, 0.1, 'square', 1400);
+}
+function dropCarried(e) {
+  const s = e.carrying;
+  if (!s) return;
+  scene.attach(s.mesh);
+  s.carriedBy = null;
+  e.carrying = null;
+  s.vel.set(0, 2, 0);
+  s.flying = true;
+  s.rest = 0;
+}
+function thiefEscape(e) {
+  const s = e.carrying;
+  e.carrying = null;
+  if (s) { removeScrap(s); ledger.observe('stolen'); }
+  scene.remove(e.group);
+  G.enemies.splice(G.enemies.indexOf(e), 1);
+}
+
+function bossLogic(e, dt) {
+  e.summonT -= dt;
+  if (e.summonT <= 0 && G.enemies.length < MAX_ALIVE) { spawnEnemy('crawler', false); e.summonT = 12; }
+  e.coreFlash -= dt;
+  e.parts.coreMat.color.setHex(e.coreFlash > 0 ? 0xffffff : 0xffb020);
+  e.parts.core.scale.setScalar(1 + Math.sin(e.t * 6) * 0.1);
 }
 
 const sepVec = new THREE.Vector3();
 function updateEnemies(dt) {
   camera.getWorldPosition(camWorld);
-  for (const e of G.enemies) {
+  for (const e of [...G.enemies]) {
     e.t += dt;
     const p = e.group.position;
     const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
     const dist = Math.hypot(dx, dz);
-    e.group.rotation.y = Math.atan2(dx, dz);
-    if (dist > e.spec.reach) {
-      p.x += (dx / dist) * e.speed * dt;
-      p.z += (dz / dist) * e.speed * dt;
-      e.attacking = false;
-    } else if (G.state === 'wave') {
-      e.attacking = true;
-      hurtPlayer(e.spec.dps * dt);
+    if (!(e.spec.thief && thiefLogic(e, dt))) {
+      e.group.rotation.y = Math.atan2(dx, dz);
+      const r = e.spec.ranged;
+      const holdAtRange = r && dist < r.range * 0.9; // ranged enemies stop and shoot
+      if (dist > e.spec.reach && !holdAtRange) {
+        p.x += (dx / dist) * e.speed * dt;
+        p.z += (dz / dist) * e.speed * dt;
+        e.attacking = false;
+      } else if (dist <= e.spec.reach && G.state === 'wave') {
+        e.attacking = true;
+        hurtPlayer(e.spec.dps * dt);
+      } else {
+        e.attacking = false;
+      }
+      if (r && dist < r.range && G.state === 'wave') rangedLogic(e, dt);
     }
+    if (e.spec.boss) bossLogic(e, dt);
     // keep them from stacking on top of each other
     for (const o of G.enemies) {
       if (o === e) continue;
@@ -779,6 +1113,8 @@ function feedHopper(s) {
   {
     const value = Math.round(s.value * ledger.payout());
     G.credits += value;
+    G.stats.sold++;
+    G.stats.earned += value;
     s.feeding = 0.4; // sink-in animation, then removed
     s.mesh.position.set(HOPPER.x, 1.0, HOPPER.z);
     tone(880, 0.08, 0.12); setTimeout(() => tone(1320, 0.15, 0.12), 80);
@@ -828,7 +1164,7 @@ function updateScraps(dt) {
       if (handWorld.distanceTo(s.mesh.position) < GRAB_REACH) near = true;
     }
     s.halo.scale.setScalar(s.heldBy ? 0.4 : near ? 0.9 : 0.55);
-    if (s.heldBy) continue;
+    if (s.heldBy || s.carriedBy) continue;
     if (s.flying) { flyScrap(s, dt); continue; }
     if (s.desktopFly) {
       const target = new THREE.Vector3(HOPPER.x, 1.05, HOPPER.z);
@@ -923,6 +1259,7 @@ function hurtPlayer(amount) {
 function startWave() {
   if (G.state === 'gameover') { restart(); return; }
   if (G.state !== 'intermission') return;
+  if (G.offer) answerDare(false, true); // starting without answering counts as declining
   const left = G.scraps.filter(s => !s.heldBy && s.feeding <= 0);
   if (left.length) {
     ledger.observe('lostScrap', { count: left.length });
@@ -931,15 +1268,19 @@ function startWave() {
   G.wave++;
   G.state = 'wave';
   G.waveTime = 0;
-  const plan = ledger.planWave(G.wave);
+  const plan = ledger.planWave(G.wave, { moved: G.wave > 1 ? G.waveStats.moved : undefined });
+  G.waveStats = freshWaveStats();
+  G.boss = plan.boss;
   G.speedMul = plan.speed;
   G.spawnQueue = plan.list.sort(() => Math.random() - 0.5).map(type => ({ type, gold: false }));
   for (let i = 0; i < plan.gold && i < G.spawnQueue.length; i++) G.spawnQueue[i].gold = true;
   G.spawnQueue.sort(() => Math.random() - 0.5);
+  if (plan.boss) G.spawnQueue.splice(Math.min(2, G.spawnQueue.length), 0, { type: 'boss', gold: false });
   G.spawnTimer = 1.5;
   ledger.observe('waveStart', { wave: G.wave });
   ledger.say('wave_start', { n: G.wave });
-  for (const note of plan.notes) ledger.say(note, { n: G.wave });
+  const weapon = plan.boss ? WEAPONS[plan.boss.resist].name.toLowerCase() : '';
+  for (const note of plan.notes) ledger.say(note, { n: G.wave, weapon });
   tone(55, 1.2, 0.3, 'sawtooth', 30);
   startBtn.set('WAVE ' + G.wave, false);
   setTermMessage('SURVIVE');
@@ -956,29 +1297,121 @@ function updateWave(dt) {
   }
   if (!G.spawnQueue.length && !G.enemies.length) {
     G.state = 'intermission';
+    clearProjectiles();
     ledger.observe('waveClear', { wave: G.wave, time: G.waveTime });
     startBtn.set('START WAVE', true);
     setTermMessage('COLLECT AND LOG SCRAP');
     tone(220, 0.3, 0.15, 'triangle', 440);
+    if (G.dare) settleDare();
+    offerDare();
   }
+}
+
+// ---- Wagers ----
+function settleDare() {
+  const d = G.dare;
+  G.dare = null;
+  const won = ledger.checkDare(d, { ...G.waveStats, time: G.waveTime, health: G.health });
+  if (won) {
+    G.credits += d.reward;
+    G.stats.earned += d.reward;
+    tone(440, 0.15, 0.15); setTimeout(() => tone(660, 0.15, 0.15), 150); setTimeout(() => tone(880, 0.3, 0.15), 300);
+  } else {
+    G.credits = Math.max(0, G.credits - d.reward);
+    tone(300, 0.5, 0.2, 'sawtooth', 80);
+  }
+  ledger.resolveDare(d, won);
+  setTermMessage(won ? `WAGER WON +${d.reward} CR` : `WAGER LOST -${d.reward} CR`, won ? '#6aff8a' : '#ff5a3a');
+  drawShop();
+}
+function offerDare() {
+  const d = ledger.makeDare(G.wave + 1);
+  if (!d || Math.random() < 0.35) return; // it doesn't always want to play
+  G.offer = d;
+  showWagerButtons(true);
+  ledger.say('dare_offer', { dare: d.text, reward: d.reward });
+  setTermMessage(`WAGER: ${d.short} ${d.reward}CR`, '#ffcf6a');
+}
+function answerDare(yes, silent) {
+  if (!G.offer) return;
+  if (yes) {
+    G.dare = G.offer;
+    ledger.say('dare_accepted');
+    setTermMessage('WAGER ACCEPTED', '#ffcf6a');
+  } else {
+    ledger.declineDare(silent);
+    if (!silent) setTermMessage('WAGER DECLINED');
+  }
+  G.offer = null;
+  showWagerButtons(false);
 }
 
 function gameOver() {
   G.state = 'gameover';
   G.health = 0;
+  G.dare = null; G.offer = null;
+  showWagerButtons(false);
+  clearProjectiles();
   ledger.observe('death', { wave: G.wave });
   startBtn.set('RESTART', true);
   setTermMessage('BALANCE CLOSED', '#ff5a3a');
   tone(80, 2, 0.35, 'sawtooth', 25);
+  showDeathScreen(speech.last);
+}
+
+// ---- Death screen: floats in front of you with your run's numbers ----
+const deathPanel = new THREE.Group();
+deathPanel.visible = false;
+scene.add(deathPanel);
+const deathScreen = art.makeScreen(1.3, 0.8, 1024, 630);
+deathPanel.add(deathScreen.mesh);
+const deathRestart = art.makeButton(0.5, 0.14, 'RESTART', () => restart(), buttons);
+deathRestart.accent = '#5a1408'; deathRestart.draw();
+deathRestart.mesh.position.set(0, -0.52, 0.01);
+deathPanel.add(deathRestart.mesh);
+function showDeathScreen(remark) {
+  camera.getWorldPosition(camWorld);
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+  fwd.y = 0;
+  if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
+  fwd.normalize();
+  deathPanel.position.copy(camWorld).addScaledVector(fwd, 1.4);
+  deathPanel.position.y = camWorld.y - 0.05;
+  deathPanel.lookAt(camWorld.x, deathPanel.position.y, camWorld.z);
+  const g = deathScreen.ctx, st = G.stats;
+  g.fillStyle = '#0c0302'; g.fillRect(0, 0, 1024, 630);
+  g.strokeStyle = '#ff2a10'; g.lineWidth = 8; g.strokeRect(4, 4, 1016, 622);
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  g.fillStyle = '#ff2a10'; g.font = 'bold 84px monospace'; g.fillText('BALANCE CLOSED', 512, 40);
+  g.textAlign = 'left'; g.font = 'bold 38px monospace';
+  const acc = st.shots ? Math.round((st.hits / st.shots) * 100) : 0;
+  [
+    ['WAVE REACHED', G.wave], ['KILLS', st.kills], ['ACCURACY', `${acc}%`],
+    ['SCRAP SOLD', st.sold], ['CREDITS EARNED', st.earned], ['BEST WAVE EVER', ledger.memory.bestWave],
+  ].forEach(([k, v], i) => {
+    const y = 160 + i * 48;
+    g.fillStyle = '#9a6a5a'; g.fillText(k, 120, y);
+    g.fillStyle = '#ffd8c0'; g.fillText(String(v), 680, y);
+  });
+  g.fillStyle = '#ff8a4a'; g.font = 'italic 32px monospace';
+  art.wrapText(g, `"${remark}"`, 880).slice(0, 2).forEach((l, i) => g.fillText(l, 72, 470 + i * 42));
+  g.fillStyle = '#7a3a2a'; g.font = '24px monospace'; g.fillText('THE LEDGER', 72, 570);
+  deathScreen.refresh();
+  deathPanel.visible = true;
 }
 
 function restart() {
   for (const e of [...G.enemies]) scene.remove(e.group);
   for (const s of [...G.scraps]) removeScrap(s);
+  clearProjectiles();
   Object.assign(G, {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
+    ammo: freshAmmo(), reloading: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(),
   });
+  deathPanel.visible = false;
+  showWagerButtons(false);
   equip('pistol');
   startBtn.set('START WAVE', true);
   setTermMessage('ENTER SCRAP CODE');
@@ -989,11 +1422,6 @@ function restart() {
 // Controllers
 // =====================================================================
 const modelFactory = new XRControllerModelFactory();
-const arcOk = new THREE.LineBasicMaterial({ color: 0x4dff88 });
-const arcBad = new THREE.LineBasicMaterial({ color: 0xff4d4d });
-const marker = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.26, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4dff88 }));
-marker.visible = false;
-scene.add(marker);
 const laserMat = new THREE.LineBasicMaterial({ color: 0xffcf6a });
 
 // Wrist display on the left hand
@@ -1011,7 +1439,12 @@ function drawWrist() {
   g.fillText(`${G.credits} CR`, 16, 76);
   g.fillText(`WAVE ${G.wave}`, 16, 120);
   g.fillStyle = '#9a6a5a'; g.font = '24px monospace';
-  g.fillText(WEAPONS[G.weapon].name, 16, 166);
+  g.fillText(`${WEAPONS[G.weapon].name} ${G.ammo[G.weapon]}/${magSize(G.weapon)}`, 16, 166);
+  if (G.dare) {
+    g.fillStyle = '#ffcf6a'; g.font = 'bold 22px monospace';
+    g.fillText('WAGER', 220, 80);
+    g.fillText(ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }), 220, 108);
+  }
   wrist.refresh();
 }
 
@@ -1022,19 +1455,14 @@ const hands = [0, 1].map((i) => {
   grip.add(model);
   player.add(ray, grip);
 
-  const arc = new THREE.Line(
-    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_POINTS * 3), 3)), arcOk);
-  arc.visible = false; arc.frustumCulled = false;
-  scene.add(arc);
-
   const laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), laserMat);
   laser.visible = false;
   ray.add(laser);
 
   const hand = {
-    ray, grip, model, arc, laser, side: null, inputSource: null, held: null,
+    ray, grip, model, laser, side: null, inputSource: null, held: null,
     hoverButton: null, triggerDown: false, history: [],
-    aiming: false, turnLatched: false, target: null,
+    turnLatched: false, aWas: false, downT: 0,
   };
   grip.addEventListener('connected', (e) => {
     hand.inputSource = e.data;
@@ -1110,7 +1538,7 @@ function grab(hand) {
   hand.grip.getWorldPosition(handWorld);
   let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
-    if (s.feeding > 0) continue;
+    if (s.feeding > 0 || s.carriedBy) continue;
     const d = s.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(handWorld);
     if (d < bestD) { best = s; bestD = d; }
   }
@@ -1152,53 +1580,54 @@ function trackHeld(hand, now) {
 
 // Pointing at terminal and shop buttons
 const pointTargets = [];
+function isShown(obj) {
+  for (let o = obj; o; o = o.parent) if (!o.visible) return false;
+  return true;
+}
 function updatePointer(hand) {
   handRay(hand);
   raycaster.set(rayOrigin, rayDir);
-  raycaster.far = 1.6; // buttons only work up close
+  raycaster.far = 2.0; // buttons only work up close
   pointTargets.length = 0;
-  for (const b of buttons) pointTargets.push(b.mesh);
+  for (const b of buttons) if (isShown(b.mesh)) pointTargets.push(b.mesh);
   const hit = raycaster.intersectObjects(pointTargets, false)[0];
   hand.hoverButton = hit?.object.userData.button ?? null;
   hand.laser.visible = !!hand.hoverButton;
   if (hit) hand.laser.scale.z = hit.distance;
 }
 
-// Teleport arc
-const arcVel = new THREE.Vector3(), arcP = new THREE.Vector3(), arcPrev = new THREE.Vector3();
+// Walking with the left thumbstick, in the direction you're looking
 const blockers = [new THREE.Vector3(-1.0, 0, -1.25), new THREE.Vector3(1.0, 0, -1.25), HOPPER];
-function updateArc(hand) {
-  handRay(hand);
-  arcVel.copy(rayDir).multiplyScalar(8);
-  arcP.copy(rayOrigin);
-  const pos = hand.arc.geometry.attributes.position;
-  let count = 0, hit = null;
-  for (let i = 0; i < ARC_POINTS; i++) {
-    pos.setXYZ(i, arcP.x, arcP.y, arcP.z); count++;
-    arcPrev.copy(arcP);
-    arcP.addScaledVector(arcVel, 0.03);
-    arcVel.y -= GRAVITY * 0.03;
-    if (arcP.y <= 0) {
-      arcP.lerpVectors(arcPrev, arcP, arcPrev.y / (arcPrev.y - arcP.y));
-      if (i + 1 < ARC_POINTS) { pos.setXYZ(i + 1, arcP.x, 0, arcP.z); count++; }
-      hit = arcP.clone();
-      break;
+const headQuat = new THREE.Quaternion(), moveFwd = new THREE.Vector3(), moveRight = new THREE.Vector3(), moveStep = new THREE.Vector3();
+function walk(x, y, dt) {
+  if (Math.hypot(x, y) < 0.15) return; // dead zone
+  camera.getWorldQuaternion(headQuat);
+  moveFwd.set(0, 0, -1).applyQuaternion(headQuat); moveFwd.y = 0; moveFwd.normalize();
+  moveRight.set(1, 0, 0).applyQuaternion(headQuat); moveRight.y = 0; moveRight.normalize();
+  moveStep.copy(moveFwd).multiplyScalar(-y).addScaledVector(moveRight, x);
+  if (moveStep.lengthSq() > 1) moveStep.normalize();
+  moveStep.multiplyScalar(MOVE_SPEED * dt);
+  player.position.add(moveStep);
+  G.waveStats.moved += moveStep.length();
+}
+// Keep you inside the arena and out of the terminals and hopper
+function keepInBounds() {
+  camera.getWorldPosition(camWorld);
+  const r = Math.hypot(camWorld.x, camWorld.z);
+  if (r > PLAY_R) {
+    const k = (r - PLAY_R) / r;
+    player.position.x -= camWorld.x * k;
+    player.position.z -= camWorld.z * k;
+    camera.getWorldPosition(camWorld);
+  }
+  for (const b of blockers) {
+    const dx = camWorld.x - b.x, dz = camWorld.z - b.z, d = Math.hypot(dx, dz);
+    if (d < 0.5 && d > 0.0001) {
+      const push = (0.5 - d) / d;
+      player.position.x += dx * push;
+      player.position.z += dz * push;
     }
   }
-  pos.needsUpdate = true;
-  hand.arc.geometry.setDrawRange(0, count);
-  const valid = hit && Math.hypot(hit.x, hit.z) < PLAY_R && blockers.every(b => Math.hypot(hit.x - b.x, hit.z - b.z) > 0.6);
-  hand.arc.material = valid ? arcOk : arcBad;
-  hand.target = valid ? hit : null;
-  marker.visible = !!valid;
-  if (valid) marker.position.set(hit.x, 0.02, hit.z);
-}
-
-function teleportTo(point) {
-  camera.getWorldPosition(camWorld);
-  player.position.x += point.x - camWorld.x;
-  player.position.z += point.z - camWorld.z;
-  for (const h of hands) h.history = [];
 }
 function snapTurn(angle) {
   camera.getWorldPosition(camWorld);
@@ -1207,28 +1636,35 @@ function snapTurn(angle) {
   for (const h of hands) h.history = [];
 }
 
-function updateHand(hand) {
+function updateHand(hand, dt) {
   if (!hand.inputSource) return;
   trackHeld(hand, clock.elapsedTime);
   updatePointer(hand);
-  if (hand.triggerDown && hand === rightHand() && WEAPONS[G.weapon].auto) shootFromHand(hand);
+  const isGunHand = hand === rightHand();
+  if (hand.triggerDown && isGunHand && WEAPONS[G.weapon].auto) shootFromHand(hand);
+
+  if (isGunHand) {
+    // Reload: press A, or point the gun at the floor for a moment
+    const a = !!hand.inputSource.gamepad?.buttons?.[4]?.pressed;
+    if (a && !hand.aWas) startReload();
+    hand.aWas = a;
+    handRay(hand);
+    hand.downT = rayDir.y < -0.85 ? hand.downT + dt : 0;
+    if (hand.downT > 0.25) startReload();
+  }
 
   const axes = hand.inputSource.gamepad?.axes;
   if (!axes) return;
   const x = axes.length >= 4 ? axes[2] : axes[0] ?? 0;
   const y = axes.length >= 4 ? axes[3] : axes[1] ?? 0;
-  if (y < -0.6) hand.aiming = true;
-  if (hand.aiming) {
-    hand.arc.visible = true;
-    updateArc(hand);
-    if (Math.abs(y) < 0.3 && Math.abs(x) < 0.5) {
-      if (hand.target) { teleportTo(hand.target); noise(2000, 0.15, 0.1); }
-      hand.aiming = false; hand.arc.visible = false; marker.visible = false;
-    }
-    return;
+  if (hand.side === 'right') {
+    // Right stick: snap turn
+    if (!hand.turnLatched && Math.abs(x) > 0.7) { snapTurn(x > 0 ? -SNAP_ANGLE : SNAP_ANGLE); hand.turnLatched = true; }
+    else if (Math.abs(x) < 0.3) hand.turnLatched = false;
+  } else {
+    // Left stick: walk
+    walk(x, y, dt);
   }
-  if (!hand.turnLatched && Math.abs(x) > 0.7) { snapTurn(x > 0 ? -SNAP_ANGLE : SNAP_ANGLE); hand.turnLatched = true; }
-  else if (Math.abs(x) < 0.3) hand.turnLatched = false;
 }
 
 // =====================================================================
@@ -1261,7 +1697,7 @@ function desktopClick(cx, cy) {
   mouse.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
   raycaster.far = 8;
-  const targets = [...buttons.map(b => b.mesh), ...G.scraps.filter(s => !s.heldBy && s.feeding <= 0).map(s => s.mesh)];
+  const targets = [...buttons.filter(b => isShown(b.mesh)).map(b => b.mesh), ...G.scraps.filter(s => !s.heldBy && !s.carriedBy && s.feeding <= 0).map(s => s.mesh)];
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (hit?.object.userData.button) { pressButton(hit.object.userData.button, null); return; }
   if (hit?.object.userData.scrap) {
@@ -1278,6 +1714,7 @@ window.addEventListener('keydown', (e) => {
   if (/^[0-9]$/.test(e.key)) pressKey(e.key);
   else if (e.key === 'Enter') pressKey('ENT');
   else if (e.key === 'Backspace') pressKey('CLR');
+  else if (e.key === 'r' || e.key === 'R') startReload();
 });
 
 window.addEventListener('resize', () => {
@@ -1285,6 +1722,35 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// =====================================================================
+// Atmosphere: the pit reacts to the Ledger's anger and your health
+// =====================================================================
+const fogCalm = new THREE.Color(0x1a0505), fogRage = new THREE.Color(0x4a0804);
+let beatT = 0;
+function updateAtmosphere(dt, t) {
+  const anger = ledger.mood.anger;
+  scene.fog.color.copy(fogCalm).lerp(fogRage, anger);
+  scene.background.copy(scene.fog.color).multiplyScalar(0.5);
+  scene.fog.density = 0.04 + anger * 0.02;
+  const throb = 0.5 + 0.5 * Math.sin(t * (1 + anger * 4));
+  crackMat.color.setRGB(0.12 + anger * 0.6 + throb * 0.2 * (0.3 + anger), 0.015 + anger * 0.05, 0.004);
+  if (droneNodes) {
+    droneNodes.o1.frequency.value = 41 + anger * 25;
+    droneNodes.o2.frequency.value = 41.7 + anger * 26;
+    droneNodes.gn.gain.value = 0.04 + anger * 0.06;
+    droneNodes.f.frequency.value = 180 + anger * 300;
+  }
+  // Heartbeat when you're close to death
+  if (G.state === 'wave' && G.health < 35) {
+    beatT -= dt;
+    if (beatT <= 0) {
+      tone(55, 0.12, 0.35, 'sine', 35);
+      setTimeout(() => tone(50, 0.1, 0.25, 'sine', 30), 180);
+      beatT = 0.5 + (G.health / 35) * 0.5;
+    }
+  }
+}
 
 // =====================================================================
 // Main loop
@@ -1298,9 +1764,13 @@ renderer.setAnimationLoop(() => {
   const t = clock.elapsedTime;
   fireCooldown -= dt;
 
-  for (const h of hands) updateHand(h);
+  for (const h of hands) updateHand(h, dt);
+  if (renderer.xr.isPresenting) keepInBounds();
+  updateReload(dt);
   updateWave(dt);
   updateEnemies(dt);
+  updateProjectiles(dt);
+  updateAtmosphere(dt, t);
   updateScraps(dt);
   updateGibs(dt);
   ledger.update(dt, G.state === 'intermission');
@@ -1327,6 +1797,8 @@ renderer.setAnimationLoop(() => {
   }
   ep.needsUpdate = true;
 
+  const ammoKey = `${G.weapon}${G.ammo[G.weapon]}${G.reloading > 0}`;
+  if (ammoKey !== ammoShown) { ammoShown = ammoKey; drawAmmo(); }
   wristTimer -= dt; shopTimer -= dt;
   if (wristTimer <= 0) { drawWrist(); drawTerminal(); wristTimer = 0.25; }
   if (shopTimer <= 0) { drawShop(); shopTimer = 1; }
@@ -1336,6 +1808,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, equip,
+  G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  startReload, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };

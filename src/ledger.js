@@ -105,6 +105,30 @@ const LINES = {
   interest_speed: ['Fast. Do it faster. I want to see where you break.'],
   interest_suffering: ['Your pain is the most honest thing about you. I am starting to collect it.'],
   interest_commerce: ['You trade well. I am beginning to enjoy our business.'],
+  dare_offer: [
+    'A wager. {dare}. Win and I pay {reward}. Lose and I take {reward}.',
+    'I propose a game inside the game. {dare}. The stake is {reward} credits.',
+  ],
+  dare_accepted: ['Accepted. I am watching.', 'Good. The ledger is open.'],
+  dare_declined: ['Coward. Noted.', 'Declined. I expected nothing and I am still disappointed.'],
+  dare_won: ['You won the wager. {reward} credits. I will not forget this.', 'Paid. {reward}. It physically pains me.'],
+  dare_lost: ['You lost the wager. I am taking {reward} credits. Thank you.', 'Failed. {reward} credits returned to their rightful owner.'],
+  boss_intro: [
+    'Wave {n}. An auditor, built for you. It does not care for your {weapon}.',
+    'Wave {n}. I designed something personal. Your {weapon} will barely scratch it. Aim for the core.',
+  ],
+  boss_killed: ['You broke my auditor. I will build a better one.', 'The audit is over. For now.'],
+  adapt_static: ['You never move. These ones spit from a distance.', 'Rooted in one spot like a weed. Let us see you dodge.'],
+  stolen: ['Mine now.', 'Finders keepers. That is the oldest law I have.', 'Collected. Not by you.'],
+};
+
+// Dares it offers, shaped by what it is interested in watching
+const DARES = {
+  precision: (n) => { const k = 3 + Math.floor(n / 3); return { id: 'longshots', k, text: `Kill ${k} of them from more than 8 metres away`, short: `${k} KILLS FROM 8M` }; },
+  carnage: (n) => { const k = 2 + Math.floor(n / 4); return { id: 'multi', k, text: `Score ${k} double kills`, short: `${k} DOUBLE KILLS` }; },
+  speed: (n) => { const k = Math.round(30 + n * 8); return { id: 'fast', k, text: `Clear the wave in ${k} seconds`, short: `CLEAR IN ${k}S` }; },
+  suffering: () => ({ id: 'bleed', k: 50, text: 'End the wave with less than 50 health', short: 'END UNDER 50 HP' }),
+  commerce: (n) => { const k = 2 + Math.floor(n / 3); return { id: 'trade', k, text: `Log ${k} scrap while the wave is still running`, short: `LOG ${k} MID-WAVE` }; },
 };
 
 function freshMemory() {
@@ -239,6 +263,7 @@ export class Ledger {
         if (this.saleCount++ === 0 || Math.random() < 0.3) this.say('sold', { value: data.value });
         break;
       case 'rejected': m.anger = clamp(m.anger + 0.2); this.say('rejected'); break;
+      case 'stolen': m.amusement = clamp(m.amusement + 0.1); if (Math.random() < 0.6) this.say('stolen'); break;
       case 'lostScrap': m.anger = clamp(m.anger + 0.05 * data.count); this.say('lost', { count: data.count }); break;
       case 'bought': this.feel('commerce', 0.4); this.say('bought', { item: data.item }); break;
       case 'death':
@@ -282,13 +307,21 @@ export class Ledger {
   }
 
   // Design the next wave around what it has learned about you
-  planWave(n) {
+  planWave(n, info = {}) {
     const m = this.mood;
-    const count = Math.round((3 + n * 2) * (1 + m.anger * 0.4));
+    const bossWave = n % 5 === 0;
+    const count = Math.round((3 + n * 2) * (1 + m.anger * 0.4) * (bossWave ? 0.6 : 1));
     const speed = 1 + 0.04 * n + m.anger * 0.25;
-    const weights = { crawler: 1, husk: n >= 2 ? 0.6 : 0, drone: n >= 3 ? 0.5 : 0 };
+    const weights = {
+      crawler: 1, husk: n >= 2 ? 0.6 : 0, drone: n >= 3 ? 0.5 : 0,
+      spitter: n >= 3 ? 0.4 : 0, thief: n >= 2 ? 0.35 : 0,
+    };
     const notes = [];
     const fav = this.favouriteWeapon();
+    // A boss every 5 waves, built to shrug off your favourite weapon
+    const boss = bossWave ? { hp: 40 + n * 8, resist: fav } : null;
+    if (boss) notes.push('boss_intro');
+    if (n >= 3 && info.moved !== undefined && info.moved < 10) { weights.spitter += 0.8; notes.push('adapt_static'); }
     if (this.accuracy() > 0.55 && n >= 2) { weights.crawler += 0.8; notes.push('adapt_accuracy'); }
     if (fav === 'shotgun' && n >= 3) { weights.drone += 0.8; notes.push('adapt_shotgun'); }
     if (fav === 'rifle' && n >= 2) { weights.husk += 0.8; notes.push('adapt_rifle'); }
@@ -311,6 +344,57 @@ export class Ledger {
     }
     const gold = m.curiosity > 0.5 ? 1 + Math.floor(m.curiosity * 2) : 0;
     if (gold) notes.push('anomaly');
-    return { list, speed, gold, notes };
+    return { list, speed, gold, notes, boss };
+  }
+
+  // ---- Wagers ----
+  makeDare(n) {
+    if (n < 2) return null;
+    // Pick a dare from what it finds most interesting
+    const total = INTERESTS.reduce((a, k) => a + this.interests[k], 0);
+    let r = Math.random() * total, pick = INTERESTS[0];
+    for (const k of INTERESTS) { r -= this.interests[k]; if (r <= 0) { pick = k; break; } }
+    return { ...DARES[pick](n), interest: pick, reward: 40 + n * 15 };
+  }
+
+  checkDare(d, s) {
+    switch (d.id) {
+      case 'longshots': return s.longKills >= d.k;
+      case 'multi': return s.multiKills >= d.k;
+      case 'fast': return s.time <= d.k;
+      case 'bleed': return s.health > 0 && s.health < d.k;
+      case 'trade': return s.logged >= d.k;
+    }
+    return false;
+  }
+
+  dareProgress(d, s) {
+    switch (d.id) {
+      case 'longshots': return `${Math.min(s.longKills, d.k)}/${d.k} FAR`;
+      case 'multi': return `${Math.min(s.multiKills, d.k)}/${d.k} DBL`;
+      case 'fast': return `${Math.max(0, Math.ceil(d.k - s.time))}S LEFT`;
+      case 'bleed': return `HP<${d.k}`;
+      case 'trade': return `${Math.min(s.logged, d.k)}/${d.k} LOG`;
+    }
+    return '';
+  }
+
+  resolveDare(d, won) {
+    const m = this.mood;
+    if (won) {
+      m.anger = clamp(m.anger + 0.15);
+      m.curiosity = clamp(m.curiosity + 0.1);
+      this.interests[d.interest] = clamp(this.interests[d.interest] + 0.05, 0.05, 1);
+      this.say('dare_won', { reward: d.reward });
+    } else {
+      m.amusement = clamp(m.amusement + 0.25);
+      this.say('dare_lost', { reward: d.reward });
+    }
+  }
+
+  declineDare(silent) {
+    this.mood.boredom = clamp(this.mood.boredom + 0.1);
+    this.mood.anger = clamp(this.mood.anger + 0.05);
+    if (!silent) this.say('dare_declined');
   }
 }
