@@ -1487,6 +1487,57 @@ function ripOffFace(hand) {
   ledger.say('face_free');
 }
 
+// ---- A brute's roar: distorted growl voices in the range headset speakers can play, panned toward the brute ----
+const _rf = new THREE.Vector3(), _rr = new THREE.Vector3(), _rt = new THREE.Vector3();
+function roar(pos) {
+  try {
+    const a = audio(), t0 = a.currentTime, dur = 1.25;
+    const out = a.createGain();
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.exponentialRampToValueAtTime(0.55, t0 + 0.08);
+    out.gain.setValueAtTime(0.55, t0 + dur * 0.6);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    // growl: amplitude wobble
+    const trem = a.createGain(); trem.gain.value = 0.6;
+    const lfo = a.createOscillator(); lfo.frequency.value = 27;
+    const lfoAmt = a.createGain(); lfoAmt.gain.value = 0.45;
+    lfo.connect(lfoAmt).connect(trem.gain);
+    // grit: soft clipping, then a moving band so it sounds like a throat
+    const shaper = a.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 6); }
+    shaper.curve = curve;
+    const band = a.createBiquadFilter(); band.type = 'bandpass'; band.Q.value = 0.9;
+    band.frequency.setValueAtTime(450, t0);
+    band.frequency.linearRampToValueAtTime(1000, t0 + 0.3);
+    band.frequency.linearRampToValueAtTime(380, t0 + dur);
+    for (const f of [110, 116, 164, 221]) {
+      const o = a.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * 0.8, t0);
+      o.frequency.exponentialRampToValueAtTime(f * 1.3, t0 + 0.25);
+      o.frequency.exponentialRampToValueAtTime(f * 0.7, t0 + dur);
+      o.connect(shaper); o.start(t0); o.stop(t0 + dur + 0.05);
+    }
+    shaper.connect(band).connect(trem);
+    // raspy breath
+    const n = a.createBufferSource(); n.buffer = noiseBuf; n.loop = true;
+    const nf = a.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1400; nf.Q.value = 0.6;
+    const ng = a.createGain(); ng.gain.value = 0.3;
+    n.connect(nf).connect(ng).connect(trem); n.start(t0); n.stop(t0 + dur);
+    trem.connect(out);
+    lfo.start(t0); lfo.stop(t0 + dur);
+    // pan toward where the brute is
+    if (a.createStereoPanner) {
+      const pan = a.createStereoPanner();
+      camera.getWorldPosition(camWorld); camera.getWorldDirection(_rf); _rf.y = 0; _rf.normalize();
+      _rr.crossVectors(_rf, THREE.Object3D.DEFAULT_UP);
+      _rt.set(pos.x - camWorld.x, 0, pos.z - camWorld.z).normalize();
+      pan.pan.value = THREE.MathUtils.clamp(_rt.dot(_rr), -1, 1) * 0.8;
+      out.connect(pan).connect(a.destination);
+    } else out.connect(a.destination);
+  } catch { /* sound is optional */ }
+}
+
 // ---- Husks: lurching shamble, a telegraphed lunge-and-swipe, stagger when shot ----
 function huskLogic(e, dt, dist) {
   const p = e.group.position, st = e.ai ??= { mode: 'walk', t: 0 };
@@ -1503,7 +1554,7 @@ function huskLogic(e, dt, dist) {
   }
   const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
   if (st.mode === 'walk') {
-    if (dist < 1.8 && G.state === 'wave') { st.mode = 'windup'; st.t = 0.55; tone(90, 0.5, 0.15, 'sawtooth', 60); return; }
+    if (dist < 1.8 && G.state === 'wave') { st.mode = 'windup'; st.t = 0.55; tone(220, 0.5, 0.12, 'sawtooth', 140); noise(900, 0.4, 0.12); return; }
     const sp = e.speed;
     e.speed = sp * (0.55 + 0.75 * Math.abs(Math.sin(e.t * 2.6))); // lurching gait
     moveEnemy(e, camWorld.x, camWorld.z, dt);
@@ -1540,13 +1591,14 @@ function bruteLogic(e, dt, dist) {
     if (dist <= e.spec.reach) { e.attacking = true; if (G.state === 'wave') hurtPlayer(e.spec.dps * dt); return; }
     e.attacking = false;
     if (st.cd <= 0 && dist > 4 && dist < 11 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z, 0.6)) {
-      st.mode = 'roar'; st.t = 0.9;
-      tone(55, 0.9, 0.35, 'sawtooth', 35); noise(200, 0.9, 0.25);
+      st.mode = 'roar'; st.t = 1.0;
+      roar(p);
       return;
     }
     moveEnemy(e, camWorld.x, camWorld.z, dt);
   } else if (st.mode === 'roar') {
     e.group.rotation.y = Math.atan2(dx, dz);
+    e.group.rotation.x = -0.28 + Math.sin(e.t * 30) * 0.03; // rears back
     e.armPose = -2.8 + Math.sin(e.t * 30) * 0.1;
     if (st.t <= 0) { const d = Math.hypot(dx, dz) || 1; st.mode = 'charge'; st.t = 2.2; st.dx = dx / d; st.dz = dz / d; }
   } else if (st.mode === 'charge') {
@@ -1554,8 +1606,10 @@ function bruteLogic(e, dt, dist) {
     p.x += st.dx * step; p.z += st.dz * step;
     map.resolve(p, 0.8, px, pz);
     e.group.rotation.y = Math.atan2(st.dx, st.dz);
+    e.group.rotation.x = 0.2; // leans into the charge
     e.armPose = -1.2;
-    if (Math.random() < 0.3) noise(120, 0.08, 0.15); // pounding steps
+    st.step = (st.step ?? 0) - dt;
+    if (st.step <= 0) { st.step = 0.22; noise(600, 0.12, 0.3); tone(140, 0.1, 0.12, 'square', 80); } // pounding steps
     if (dist < e.spec.reach + 0.3) {
       if (G.state === 'wave') { hurtPlayer(25); noise(150, 0.4, 0.45); for (const h of hands) pulse(h, 1, 150); }
       st.mode = 'recover'; st.t = 1.2;
@@ -1564,10 +1618,11 @@ function bruteLogic(e, dt, dist) {
       noise(300, 0.5, 0.4); tone(70, 0.4, 0.3, 'square', 40);
     } else if (st.t <= 0) { st.mode = 'recover'; st.t = 0.8; }
   } else if (st.mode === 'stunned') {
+    e.group.rotation.x = 0;
     e.armPose = 0.3;
     e.group.rotation.z = Math.sin(e.t * 8) * 0.15;
     if (st.t <= 0) { st.mode = 'recover'; st.t = 0.4; e.group.rotation.z = 0; }
-  } else if (st.t <= 0) { st.mode = 'walk'; st.cd = 4 + Math.random() * 3; }
+  } else { e.group.rotation.x *= 0.9; if (st.t <= 0) { st.mode = 'walk'; st.cd = 4 + Math.random() * 3; } }
 }
 
 // ---- Drones: circle you at a distance, dive in, pull back ----
@@ -2687,7 +2742,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, latchFace, ripOffFace, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, latchFace, ripOffFace, roar, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
