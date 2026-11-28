@@ -13,6 +13,9 @@ const GRAVITY = 9.8;
 const SNAP_ANGLE = Math.PI / 6;
 const ARC_POINTS = 40;
 const MAX_ALIVE = 10;
+const GRAB_REACH = 0.2;      // metres between your hand and the scrap
+const HOVER_Y = 1.0;         // height loose scrap floats at
+const THROW_BOOST = 1.2;     // throws feel weak in VR without a small boost
 
 const WEAPONS = {
   pistol:  { name: 'PISTOL',  price: 0,   cooldown: 0.28, damage: 1,    pellets: 1, spread: 0.004, auto: false, pitch: 900 },
@@ -739,7 +742,10 @@ function spawnScrap(pos, value, gold) {
   halo.scale.setScalar(0.55);
   mesh.add(halo);
   scene.add(mesh);
-  const s = { mesh, canvas, tex, code, value, gold, logged: false, heldBy: null, pullTo: null, t: Math.random() * 6, feeding: 0 };
+  const s = {
+    mesh, halo, canvas, tex, code, value, gold, logged: false, heldBy: null, t: Math.random() * 6, feeding: 0,
+    vel: new THREE.Vector3(), spin: new THREE.Vector3(), flying: false, rest: 0,
+  };
   mesh.userData.scrap = s;
   G.scraps.push(s);
   return s;
@@ -764,8 +770,13 @@ function feedHopper(s) {
     ledger.observe('sold', { value });
     drawShop();
   } else {
-    // Spit it back out toward the player
-    s.mesh.position.set(HOPPER.x * 0.75, 1.3, HOPPER.z * 0.6);
+    // Spit it back out toward the middle of the room
+    s.mesh.position.set(HOPPER.x, 1.2, HOPPER.z);
+    s.vel.set(-HOPPER.x, 3, -HOPPER.z).normalize().multiplyScalar(3);
+    s.vel.y = 3;
+    s.spin.set(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4);
+    s.flying = true;
+    s.ejected = 0.6; // can't fall straight back in
     tone(120, 0.4, 0.2, 'sawtooth', 60);
     hopperGlowMat.color.setHex(0xff1a0a);
     setTermMessage('REJECTED: LOG IT FIRST', '#ff5a3a');
@@ -784,24 +795,64 @@ function updateScraps(dt) {
       if (s.feeding <= 0) removeScrap(s);
       continue;
     }
-    if (s.heldBy) continue;
-    if (s.pullTo) {
-      s.pullTo.grip.getWorldPosition(handWorld);
-      const d = s.mesh.position.distanceTo(handWorld);
-      if (d < 0.12) { attachScrap(s, s.pullTo); s.pullTo = null; continue; }
-      s.mesh.position.lerp(handWorld, Math.min(1, dt * 10 / Math.max(d, 0.3)));
-      continue;
+    // Glow brighter when a hand is close enough to grab it
+    let near = false;
+    for (const h of hands) {
+      if (!h.inputSource || h.held) continue;
+      h.grip.getWorldPosition(handWorld);
+      if (handWorld.distanceTo(s.mesh.position) < GRAB_REACH) near = true;
     }
+    s.halo.scale.setScalar(s.heldBy ? 0.4 : near ? 0.9 : 0.55);
+    if (s.heldBy) continue;
+    if (s.flying) { flyScrap(s, dt); continue; }
     if (s.desktopFly) {
       const target = new THREE.Vector3(HOPPER.x, 1.05, HOPPER.z);
       s.mesh.position.lerp(target, Math.min(1, dt * 4));
       if (s.mesh.position.distanceTo(target) < 0.05) { s.desktopFly = false; feedHopper(s); }
       continue;
     }
+    // Hovering: drift back up to hand height, level out and slowly turn
+    if (s.mesh.position.y < HOVER_Y - 0.1) s.mesh.position.y += dt * 0.8;
+    s.mesh.rotation.x *= 1 - dt * 3;
+    s.mesh.rotation.z *= 1 - dt * 3;
     s.mesh.rotation.y += dt * 0.6;
     s.mesh.position.y += Math.sin(s.t * 2) * dt * 0.05;
   }
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
+}
+
+// Thrown scrap: gravity, bounces, and lands in the hopper if you aim well
+function flyScrap(s, dt) {
+  const p = s.mesh.position, v = s.vel;
+  v.y -= GRAVITY * dt;
+  p.addScaledVector(v, dt);
+  s.mesh.rotation.x += s.spin.x * dt;
+  s.mesh.rotation.y += s.spin.y * dt;
+  s.mesh.rotation.z += s.spin.z * dt;
+  s.ejected = Math.max(0, (s.ejected ?? 0) - dt);
+  if (!s.ejected && inHopper(p)) { s.flying = false; feedHopper(s); return; }
+  // Bounce off the hopper's outside walls instead of passing through them
+  const hx = p.x - HOPPER.x, hz = p.z - HOPPER.z;
+  if (p.y < 1.0 && Math.abs(hx) < 0.33 && Math.abs(hz) < 0.33) {
+    if (Math.abs(hx) > Math.abs(hz)) { p.x = HOPPER.x + Math.sign(hx) * 0.33; v.x *= -0.4; }
+    else { p.z = HOPPER.z + Math.sign(hz) * 0.33; v.z *= -0.4; }
+  }
+  // Floor
+  if (p.y < 0.04) {
+    p.y = 0.04;
+    if (v.y < -1) { v.y = -v.y * 0.35; noise(1200, 0.06, 0.12); } else v.y = 0;
+    v.x *= 0.7; v.z *= 0.7;
+    s.spin.multiplyScalar(0.6);
+  }
+  // Arena wall
+  const r = Math.hypot(p.x, p.z);
+  if (r > ARENA_R - 0.3) {
+    p.x *= (ARENA_R - 0.3) / r; p.z *= (ARENA_R - 0.3) / r;
+    v.x *= -0.5; v.z *= -0.5;
+  }
+  // Once it settles, its antigrav kicks back in and it floats up again
+  s.rest = v.lengthSq() < 0.05 ? s.rest + dt : 0;
+  if (s.rest > 0.8) { s.flying = false; s.rest = 0; }
 }
 
 // =====================================================================
@@ -945,7 +996,7 @@ const hands = [0, 1].map((i) => {
 
   const hand = {
     ray, grip, model, arc, laser, side: null, inputSource: null, held: null,
-    hoverButton: null, hoverScrap: null, triggerDown: false,
+    hoverButton: null, triggerDown: false, history: [],
     aiming: false, turnLatched: false, target: null,
   };
   grip.addEventListener('connected', (e) => {
@@ -1016,53 +1067,64 @@ function attachScrap(s, hand) {
   tone(700, 0.04, 0.08);
 }
 
+// You have to physically reach the scrap to pick it up
 function grab(hand) {
   if (hand.held) return;
   hand.grip.getWorldPosition(handWorld);
-  let best = null, bestD = 0.25;
+  let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
     if (s.feeding > 0) continue;
     const d = s.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(handWorld);
     if (d < bestD) { best = s; bestD = d; }
   }
-  if (best) { best.pullTo = null; attachScrap(best, hand); return; }
-  // Nothing in reach: pull the scrap you're pointing at
-  if (hand.hoverScrap && !hand.hoverScrap.heldBy) {
-    hand.hoverScrap.pullTo = hand;
-    tone(300, 0.2, 0.08, 'sine', 900);
-  }
+  if (!best) return;
+  best.flying = false;
+  best.desktopFly = false;
+  hand.history = [];
+  attachScrap(best, hand);
 }
 
+// Let go: drop it, throw it, or drop it straight into the hopper
 function release(hand) {
   const s = hand.held;
-  if (!s) {
-    for (const sc of G.scraps) if (sc.pullTo === hand) sc.pullTo = null;
-    return;
-  }
+  if (!s) return;
   hand.held = null;
   s.heldBy = null;
   scene.attach(s.mesh);
-  if (inHopper(s.mesh.position)) feedHopper(s);
+  if (inHopper(s.mesh.position)) { feedHopper(s); return; }
+  const h = hand.history;
+  s.vel.set(0, 0, 0);
+  if (h.length >= 2) {
+    const last = h[h.length - 1];
+    const first = h.find(e => last.t - e.t <= 0.1) ?? h[0];
+    const span = last.t - first.t;
+    if (span > 0.005) s.vel.subVectors(last.p, first.p).divideScalar(span).multiplyScalar(THROW_BOOST);
+  }
+  const speed = s.vel.length();
+  s.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(speed * 4);
+  s.flying = speed > 0.4; // a gentle let-go leaves it hovering where you put it
+  s.rest = 0;
 }
 
-// Pointing: buttons and distant scrap
+// Track where the held scrap has been, to work out throw speed
+function trackHeld(hand, now) {
+  if (!hand.held) return;
+  (hand.history ??= []).push({ p: hand.held.mesh.getWorldPosition(new THREE.Vector3()), t: now });
+  while (hand.history.length > 2 && now - hand.history[0].t > 0.2) hand.history.shift();
+}
+
+// Pointing at terminal and shop buttons
 const pointTargets = [];
 function updatePointer(hand) {
   handRay(hand);
   raycaster.set(rayOrigin, rayDir);
-  raycaster.far = 8;
+  raycaster.far = 1.6; // buttons only work up close
   pointTargets.length = 0;
   for (const b of buttons) pointTargets.push(b.mesh);
-  if (!hand.held) for (const s of G.scraps) if (!s.heldBy && s.feeding <= 0) pointTargets.push(s.mesh);
   const hit = raycaster.intersectObjects(pointTargets, false)[0];
-  const btn = hit?.object.userData.button ?? null;
-  const scrap = hit?.object.userData.scrap ?? null;
-  if (btn && hit.distance > 1.6) { hand.hoverButton = null; } // buttons only work up close
-  else hand.hoverButton = btn;
-  hand.hoverScrap = scrap;
-  const showLaser = !!(hand.hoverButton || hand.hoverScrap);
-  hand.laser.visible = showLaser;
-  if (showLaser) hand.laser.scale.z = hit.distance;
+  hand.hoverButton = hit?.object.userData.button ?? null;
+  hand.laser.visible = !!hand.hoverButton;
+  if (hit) hand.laser.scale.z = hit.distance;
 }
 
 // Teleport arc
@@ -1099,15 +1161,18 @@ function teleportTo(point) {
   camera.getWorldPosition(camWorld);
   player.position.x += point.x - camWorld.x;
   player.position.z += point.z - camWorld.z;
+  for (const h of hands) h.history = [];
 }
 function snapTurn(angle) {
   camera.getWorldPosition(camWorld);
   player.position.sub(camWorld).applyAxisAngle(THREE.Object3D.DEFAULT_UP, angle).add(camWorld);
   player.rotation.y += angle;
+  for (const h of hands) h.history = [];
 }
 
 function updateHand(hand) {
   if (!hand.inputSource) return;
+  trackHeld(hand, clock.elapsedTime);
   updatePointer(hand);
   if (hand.triggerDown && hand === rightHand() && WEAPONS[G.weapon].auto) shootFromHand(hand);
 

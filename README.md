@@ -20,9 +20,9 @@ Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 |---|---|
 | Shoot | Right trigger |
 | Press terminal or shop buttons | Point at the button and pull the trigger |
-| Grab scrap | Grip, with your hand near it |
-| Pull scrap from a distance | Point at it and squeeze grip; it flies to your hand |
-| Sell scrap | Type its code on the keypad and press ENT, then drop it into the hopper |
+| Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
+| Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
+| Sell scrap | Type its code on the keypad and press ENT, then drop or throw it into the hopper |
 | Teleport | Push the thumbstick forward, aim, release |
 | Turn | Flick the thumbstick left or right |
 
