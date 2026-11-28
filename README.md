@@ -87,6 +87,17 @@ Your stats (health, credits, wave, ammo as magazine + chamber, and every barcode
 
 On a computer you can open the same page to check it: drag to look, click to shoot or press buttons, type codes on the keyboard, and click logged scrap to send it to the hopper.
 
+## Start menu and co-op
+
+The game opens on a loading screen (it builds the arena and every enemy model up front, so there are no stutters when they first appear), then a menu floating in the Pit:
+
+- **Play Solo**
+- **Host Co-op:** opens a room and shows a 4-digit code. Start when everyone's in (up to 4 players).
+- **Join Co-op:** type the host's code on the menu keypad.
+- **How to Play:** the controls.
+
+In co-op the host's game runs the world (waves, enemies, scrap, the Ledger, the map) and everyone else mirrors it. You see each other as avatars with coloured visors and name tags. Credits and the terminal are shared; everyone has their own gun, ammo, upgrades, holster, satchel and health. Enemies go after whoever is closest. If you go down you spectate until the wave ends; if everyone goes down it's game over. Players connect directly to each other over WebRTC using PeerJS (its free public server only introduces players), so some strict networks (some school or work Wi-Fi) may block connections.
+
 ## Running it
 
 The Quest only allows VR on HTTPS pages. GitHub Pages works: **Settings → Pages → Deploy from a branch**, choose the branch and `/ (root)`, then open the Pages URL in the Quest Browser and press **ENTER VR**.
@@ -94,6 +105,9 @@ The Quest only allows VR on HTTPS pages. GitHub Pages works: **Settings → Page
 ## Files
 
 - `index.html`: page and three.js import map
-- `src/main.js`: the game (arena, enemies, weapons, scrap, terminal, shop, controls)
+- `src/main.js`: the game (weapons, scrap, terminal, shop, controls, menu, co-op)
+- `src/net.js`: co-op connections (PeerJS)
+- `src/enemies.js`: rigged enemy models and their animation
+- `src/map.js`, `src/story.js`: the zones, collision, pathfinding, lore and props
 - `src/ledger.js`: the Ledger's moods, interests, memory, wave planning and dialogue
 - `src/art.js`: procedural textures, barcodes and in-world buttons

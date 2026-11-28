@@ -818,6 +818,14 @@ export function buildMap(scene) {
     isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle, wallFace, inSpace, ceilingAt,
     nextWaypoint, hazardAt, reshape, calm, update, rayDistance,
     addCircle: (x, z, r) => addCircle(x, z, r, 1.5),
+    // co-op: the host shares door, barrier and lava state with guests
+    getNet: () => ({ d: doors.map(d => (d.sealed ? 1 : 0)), b: barriers.map(b => b.target), f: flooded ? 1 : 0 }),
+    setNet(n) {
+      if (!n) return;
+      doors.forEach((d, i) => { d.sealed = !!n.d[i]; });
+      barriers.forEach((b, i) => { b.target = n.b[i]; });
+      flooded = !!n.f;
+    },
     get flooded() { return flooded; },
   };
 }

@@ -14,7 +14,23 @@
       background: rgba(20, 4, 2, .75); color: #ffb38a; font-size: 14px; text-align: center;
       pointer-events: none;
     }
+    /* Loading screen */
+    #loader {
+      position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 18px; padding: 0 16px; background: radial-gradient(circle at 50% 40%, #2a0805 0%, #0a0303 70%); color: #ffb38a;
+      transition: opacity .6s ease;
+    }
+    #loader.done { opacity: 0; pointer-events: none; }
+    #loader h1 { margin: 0; font: 900 clamp(44px, 10vw, 96px)/0.9 Impact, 'Arial Narrow', sans-serif; letter-spacing: .02em; color: #ff6a2a; text-align: center; }
+    #loader p { margin: 0; font: 14px/1.4 ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; color: #9a6a5a; text-align: center; }
+    #loadtrack { width: min(420px, 80vw); height: 8px; border: 1px solid #5a1a10; background: #140605; overflow: hidden; }
+    #loadbar { height: 100%; width: 8%; background: #ff6a2a; transition: width .25s ease; animation: creep 6s ease-out forwards; }
+    @keyframes creep { to { width: 55%; } }
+    #loadmsg { color: #ffcf6a; min-height: 1.4em; }
+    @media (prefers-reduced-motion: reduce) { #loadbar { animation: none; } #loader { transition: none; } }
   </style>
+  <!-- PeerJS: peer-to-peer connections for co-op -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -25,7 +41,13 @@
   </script>
 </head>
 <body>
-  <div id="info">On Quest: press <b>ENTER VR</b>. On a computer: drag to look, click to shoot or press buttons, type codes with the keyboard.</div>
+  <div id="loader">
+    <p>Tithe Reclamation Works</p>
+    <h1>SCRAP LEDGER</h1>
+    <div id="loadtrack"><div id="loadbar"></div></div>
+    <p id="loadmsg">Opening the books...</p>
+  </div>
+  <div id="info">On Quest: press <b>ENTER VR</b>, then pick a mode on the menu. On a computer: drag to look, click buttons to choose.</div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

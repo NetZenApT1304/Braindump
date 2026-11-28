@@ -6,6 +6,7 @@ import { Ledger, EMOTIONS, INTERESTS } from './ledger.js';
 import * as art from './art.js';
 import { buildMap } from './map.js';
 import { buildEnemyModel } from './enemies.js';
+import { Net } from './net.js';
 
 // =====================================================================
 // Settings
@@ -64,6 +65,15 @@ const G = {
   projectiles: [], offer: null, dare: null, boss: null,
   waveStats: freshWaveStats(), stats: freshStats(),
 };
+
+// Co-op (see the "Start menu and co-op multiplayer" section near the end)
+const net = new Net();
+const IS_HOST = () => net.role === 'host';
+const IS_CLIENT = () => net.role === 'client';
+const remotes = new Map();   // other players: pid -> state, pose and avatar
+let nextId = 1, bagSeq = 0;
+let actingPlayer = null;     // host: which guest triggered the action being handled
+let aiTarget = null;         // host: which guest the current enemy is after (null = the host)
 
 // =====================================================================
 // Renderer, scene, player
@@ -232,6 +242,7 @@ scene.add(ledgerScreen.mesh);
 
 const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };
 function speak(text) {
+  if (IS_HOST()) net.send({ t: 'say', text });
   speech.last = text;
   speech.queue.push(text);
   if (speech.queue.length > 6) speech.queue.shift();
@@ -493,6 +504,7 @@ const equipButtons = {};
 ['pistol', 'shotgun', 'rifle'].forEach((w, i) => {
   equipButtons[w] = place(shop.deck, art.makeButton(0.3, 0.085, '', () => equip(w), buttons), 0.18, 0.03 - i * 0.1);
 });
+for (const b of Object.values(equipButtons)) b.local = true; // equipping is your own business
 const upgradeButtons = {};
 ['damage', 'rate', 'mag'].forEach((u, i) => {
   upgradeButtons[u] = place(shop.deck, art.makeButton(0.21, 0.07, '', () => buyUpgrade(u), buttons), -0.23 + i * 0.23, -0.265);
@@ -526,6 +538,7 @@ function drawShop() {
 }
 
 function buyUpgrade(u) {
+  if (actingPlayer) { remoteUpgrade(actingPlayer, u); return; }
   const spec = UPGRADES[u], lvl = G.upgrades[u], cost = price(spec.base * (lvl + 1));
   if (lvl >= spec.max || G.credits < cost) return;
   G.credits -= cost;
@@ -536,6 +549,7 @@ function buyUpgrade(u) {
 }
 
 function buy(item) {
+  if (actingPlayer) { remoteBuy(actingPlayer, item); return; }
   if (item === 'repair') {
     const cost = price(REPAIR.price);
     if (G.credits < cost || G.health >= G.maxHealth) return;
@@ -1014,7 +1028,7 @@ let flashTime = 0;
 const shotDir = new THREE.Vector3(), shotEnd = new THREE.Vector3();
 
 function fire(origin, dir, hand) {
-  if (G.state === 'gameover' || fireCooldown > 0 || G.holstered) return;
+  if (G.state === 'gameover' || fireCooldown > 0 || G.holstered || G.down) return;
   const w = WEAPONS[G.weapon], st = gunState();
   if (st.chamber !== 'live') {
     // Click. Nothing in the chamber.
@@ -1073,6 +1087,7 @@ function fire(origin, dir, hand) {
     tracer(origin, shotEnd);
   }
   if (hitAny) { ledger.observe('hit'); G.stats.hits++; }
+  if (net.role !== 'solo') net.send({ t: 'shot', o: R3(origin), d: R3(dir), w: G.weapon });
 }
 
 // =====================================================================
@@ -1106,7 +1121,7 @@ function spawnEnemy(type, gold) {
   const e = {
     type, spec, ...built, hp, maxHp: hp, gold, t: Math.random() * 10, flash: 0,
     speed: spec.speed * G.speedMul * (0.85 + Math.random() * 0.3),
-    fireT: 1.5 + Math.random() * 2, summonT: 10, coreFlash: 0, carrying: null,
+    fireT: 1.5 + Math.random() * 2, summonT: 10, coreFlash: 0, carrying: null, id: nextId++,
   };
   for (const hb of built.hitboxes) hb.userData.enemy = e;
   if (type === 'crawler') e.climb = { state: 'ground', h: 0, vy: 0, cooldown: 1 + Math.random() * 2, climbH: 1.5 + Math.random() * 1.5, climber: Math.random() < 0.75 };
@@ -1132,6 +1147,7 @@ function drawBossBar(e) {
 }
 
 function damageEnemy(e, amount, weak) {
+  if (e.puppet) { e.flash = 0.08; net.send({ t: 'hit', id: e.id, d: +amount.toFixed(2), w: weak ? 1 : 0 }); return; } // the host decides
   if (e.hp <= 0) return;
   if (e.spec.boss) {
     if (G.weapon === G.boss?.resist) amount *= 0.4; // built to resist your favourite
@@ -1158,6 +1174,7 @@ function killEnemy(e) {
   if (G.killTimes.length >= 2) G.waveStats.multiKills++;
   dropCarried(e);
   e.group.removeFromParent();
+  if (IS_HOST()) net.send({ t: 'kill', p: R3(e.group.position), n: e.spec.boss ? 30 : 7 });
   G.enemies.splice(G.enemies.indexOf(e), 1);
   spawnGibs(e.group.position, e.spec.boss ? 30 : e.type === 'brute' ? 14 : 7);
   noise(500, 0.25, 0.3);
@@ -1179,8 +1196,8 @@ function killEnemy(e) {
 const projGeo = new THREE.SphereGeometry(0.09, 10, 8);
 const projMat = new THREE.MeshBasicMaterial({ color: 0xffa020 });
 const projGlow = art.glowTexture('rgba(255,140,30,0.9)');
-function spawnProjectile(e, r) {
-  camera.getWorldPosition(camWorld);
+function spawnProjectile(e, r, tgt) {
+  if (tgt) camWorld.copy(tgt); else camera.getWorldPosition(camWorld);
   const from = e.group.position.clone();
   from.y += r.muzzle * e.group.scale.y;
   from.addScaledVector(new THREE.Vector3(camWorld.x - from.x, 0, camWorld.z - from.z).normalize(), 0.5);
@@ -1210,12 +1227,15 @@ function updateProjectiles(dt) {
   for (const pr of [...G.projectiles]) {
     pr.life -= dt;
     pr.mesh.position.addScaledVector(pr.vel, dt);
-    if (pr.mesh.position.distanceTo(camWorld) < 0.3) {
+    if (!G.down && pr.mesh.position.distanceTo(camWorld) < 0.3) {
       destroyProjectile(pr);
       noise(300, 0.3, 0.3);
       hurtPlayer(pr.damage);
       continue;
     }
+    let hitRemote = null;
+    for (const [pid, r] of remotes) if (r.head && !r.dead && pr.mesh.position.distanceTo(r.head) < 0.3) { hitRemote = pid; break; }
+    if (hitRemote) { destroyProjectile(pr); damageRemote(hitRemote, pr.damage); continue; }
     if (map.blocksPoint(pr.mesh.position)) { destroyProjectile(pr, true); continue; }
     if (pr.life <= 0 || pr.mesh.position.y < 0) destroyProjectile(pr);
   }
@@ -1227,7 +1247,8 @@ function rangedLogic(e, dt) {
   if (e.parts.sac) e.parts.sac.scale.setScalar(1 + Math.max(0, 0.6 - e.fireT) * 0.8); // swells before spitting
   if (e.fireT <= 0) {
     e.fireT = r.cooldown * (0.8 + Math.random() * 0.4);
-    for (let i = 0; i < r.burst; i++) setTimeout(() => { if (G.enemies.includes(e) && G.state === 'wave') spawnProjectile(e, r); }, i * 250);
+    const tgt = camWorld.clone(); // whoever it was aiming at
+    for (let i = 0; i < r.burst; i++) setTimeout(() => { if (G.enemies.includes(e) && G.state === 'wave') spawnProjectile(e, r, tgt); }, i * 250);
   }
 }
 
@@ -1284,9 +1305,8 @@ function crawlerLogic(e, dt, dist) {
     if (k >= 1) {
       p.y = 0; c.state = 'ground'; c.h = 0; c.cooldown = 2.5;
       noise(700, 0.15, 0.25);
-      camera.getWorldPosition(camWorld);
       if (G.state === 'wave' && Math.hypot(camWorld.x - p.x, camWorld.z - p.z) < 1.3) {
-        if (!G.faceHugger && Math.random() < 0.6) { latchFace(e); return; }
+        if (!G.faceHugger && !aiTarget && Math.random() < 0.6) { latchFace(e); return; }
         hurtPlayer(10); noise(300, 0.25, 0.35);
       }
     }
@@ -1395,7 +1415,6 @@ function dropOff(e, face) {
 }
 function leap(e) {
   const c = e.climb, p = e.group.position;
-  camera.getWorldPosition(camWorld);
   const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
   let x1 = camWorld.x - (dx / d) * 0.6, z1 = camWorld.z - (dz / d) * 0.6;
   if (!map.canStand(x1, z1, 0.3)) { x1 = camWorld.x; z1 = camWorld.z; }
@@ -1730,10 +1749,27 @@ function bossLogic(e, dt) {
   e.parts.core.scale.setScalar(1 + Math.sin(e.t * 6) * 0.1);
 }
 
-const sepVec = new THREE.Vector3();
+const sepVec = new THREE.Vector3(), hostPos = new THREE.Vector3();
 function updateEnemies(dt) {
+  updateEnemiesInner(dt);
+  aiTarget = null;
   camera.getWorldPosition(camWorld);
+}
+function updateEnemiesInner(dt) {
+  camera.getWorldPosition(hostPos);
   for (const e of [...G.enemies]) {
+    // In co-op, each enemy goes after the closest player who's still up
+    aiTarget = null;
+    camWorld.copy(hostPos);
+    if (remotes.size) {
+      const ep = e.group.position;
+      let best = G.down ? Infinity : Math.hypot(hostPos.x - ep.x, hostPos.z - ep.z);
+      for (const [pid, r] of remotes) {
+        if (!r.head || r.dead) continue;
+        const d = Math.hypot(r.head.x - ep.x, r.head.z - ep.z);
+        if (d < best) { best = d; aiTarget = pid; camWorld.copy(r.head); }
+      }
+    }
     e.t += dt;
     const p = e.group.position;
     const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
@@ -1824,8 +1860,8 @@ function newCode() {
   return code;
 }
 
-function spawnScrap(pos, value, gold) {
-  const code = newCode();
+function spawnScrap(pos, value, gold, code, id) {
+  code = code ?? newCode();
   const canvas = document.createElement('canvas');
   canvas.width = 512; canvas.height = 256;
   art.drawBarcode(canvas, code, { gold });
@@ -1841,7 +1877,7 @@ function spawnScrap(pos, value, gold) {
   scene.add(mesh);
   const s = {
     mesh, halo, canvas, tex, code, value, gold, logged: false, heldBy: null, t: Math.random() * 6, feeding: 0,
-    vel: new THREE.Vector3(), spin: new THREE.Vector3(), flying: false, rest: 0,
+    vel: new THREE.Vector3(), spin: new THREE.Vector3(), flying: false, rest: 0, id: id ?? nextId++,
   };
   mesh.userData.scrap = s;
   G.scraps.push(s);
@@ -1895,6 +1931,7 @@ function rejectScrap(s) {
 
 const handWorld = new THREE.Vector3();
 function updateScraps(dt) {
+  if (IS_CLIENT()) { clientScraps(dt); return; }
   for (const s of [...G.scraps]) {
     if (s.stored) continue;
     s.t += dt;
@@ -1928,6 +1965,9 @@ function updateScraps(dt) {
     s.mesh.rotation.y += dt * 0.6;
     s.mesh.position.y += Math.sin(s.t * 2) * dt * 0.05;
   }
+  updateHatch(dt);
+}
+function updateHatch(dt) {
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
 
   // Open the hatch when logged scrap comes near it, shut it otherwise
@@ -1989,7 +2029,8 @@ camera.add(vignette);
 
 let hurtAccum = 0;
 function hurtPlayer(amount) {
-  if (G.state !== 'wave') return;
+  if (aiTarget) { damageRemote(aiTarget, amount); return; } // an enemy hurting another player
+  if (G.state !== 'wave' || G.down) return;
   G.health -= amount;
   G.damageFlash = Math.min(0.5, G.damageFlash + amount * 0.04);
   hurtAccum += amount;
@@ -1999,7 +2040,10 @@ function hurtPlayer(amount) {
     noise(150, 0.15, 0.25);
     hurtAccum = 0;
   }
-  if (G.health <= 0) gameOver();
+  if (G.health <= 0) {
+    if (IS_HOST() && anyRemoteAlive()) { G.health = 0; G.down = true; setTermMessage('YOU ARE DOWN', '#ff5a3a'); } // spectate until the wave ends
+    else gameOver();
+  }
 }
 
 // =====================================================================
@@ -2050,6 +2094,7 @@ function updateWave(dt) {
     G.state = 'intermission';
     clearProjectiles();
     map.calm();
+    reviveAll();
     ledger.observe('waveClear', { wave: G.wave, time: G.waveTime });
     startBtn.set('START WAVE', true);
     setTermMessage('COLLECT AND LOG SCRAP');
@@ -2110,6 +2155,7 @@ function gameOver() {
   setTermMessage('BALANCE CLOSED', '#ff5a3a');
   tone(80, 2, 0.35, 'sawtooth', 25);
   showDeathScreen(speech.last);
+  if (IS_HOST()) net.send({ t: 'over', remark: speech.last });
 }
 
 // ---- Death screen: floats in front of you with your run's numbers ----
@@ -2162,8 +2208,9 @@ function restart() {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
-    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [],
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false,
   });
+  if (IS_HOST()) { for (const r of remotes.values()) Object.assign(r, remoteFresh()); net.send({ t: 'restart' }); }
   deathPanel.visible = false;
   map.calm();
   mountGun();
@@ -2368,7 +2415,11 @@ function updateBagPoint() {
 }
 function nearBag(pos) { return pos.distanceTo(bagWorld) < 0.32; }
 function storeScrap(sc) {
-  if (G.bag.length >= BAG_MAX) return false;
+  const owner = actingPlayer ?? (IS_CLIENT() ? net.myId : 'h');
+  if (G.scraps.filter(x => x.stored && (x.storedBy ?? 'h') === owner).length >= BAG_MAX) return false;
+  if (IS_CLIENT()) { sc.mesh.getWorldPosition(_np); net.send({ t: 'drop', id: sc.id, p: R3(_np), v: [0, 0, 0], bag: 1 }); }
+  sc.storedBy = owner; sc.storeSeq = ++bagSeq;
+  if (actingPlayer) { sc.stored = true; sc.flying = false; sc.desktopFly = false; sc.mesh.removeFromParent(); return true; } // a guest's satchel
   sc.stored = true;
   sc.flying = false; sc.desktopFly = false;
   sc.mesh.removeFromParent();
@@ -2380,6 +2431,7 @@ function storeScrap(sc) {
 function takeFromBag(hand) {
   const sc = G.bag.pop();
   if (!sc) return;
+  if (IS_CLIENT()) net.send({ t: 'hold', id: sc.id });
   sc.stored = false;
   hand.grip.getWorldPosition(handWorld);
   sc.mesh.position.copy(handWorld);
@@ -2478,6 +2530,7 @@ function pressButton(btn, hand) {
   btn.pressT = 0.1;
   tone(520, 0.04, 0.1);
   pulse(hand, 0.3, 20);
+  if (IS_CLIENT() && !btn.local) { net.send({ t: 'press', i: buttons.indexOf(btn) }); return; } // shared terminal/shop: the host handles it
   btn.onPress();
 }
 
@@ -2519,7 +2572,7 @@ function grab(hand) {
   hand.grip.getWorldPosition(handWorld);
   let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
-    if (s.feeding > 0 || s.carriedBy || s.stored) continue;
+    if (s.feeding > 0 || s.carriedBy || s.stored || s.remoteHeld) continue;
     const d = s.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(handWorld);
     if (d < bestD) { best = s; bestD = d; }
   }
@@ -2533,6 +2586,7 @@ function grab(hand) {
   best.desktopFly = false;
   hand.history = [];
   attachScrap(best, hand);
+  if (IS_CLIENT()) net.send({ t: 'hold', id: best.id });
 }
 
 // Let go: drop it, throw it, or drop it straight into the hopper
@@ -2544,6 +2598,18 @@ function release(hand) {
   hand.held = null;
   s.heldBy = null;
   scene.attach(s.mesh);
+  if (IS_CLIENT()) {
+    // tell the host where it went; its physics, hopper and satchel take it from here
+    updateBagPoint();
+    if (nearBag(s.mesh.position) && storeScrap(s)) { drawWrist(); return; }
+    const hh = hand.history, v = new THREE.Vector3();
+    if (hh.length >= 2) {
+      const last = hh[hh.length - 1], first = hh.find(e => last.t - e.t <= 0.1) ?? hh[0], span = last.t - first.t;
+      if (span > 0.005) v.subVectors(last.p, first.p).divideScalar(span).multiplyScalar(THROW_BOOST);
+    }
+    net.send({ t: 'drop', id: s.id, p: R3(s.mesh.position), v: R3(v) });
+    return;
+  }
   // Let go over your shoulder: into the satchel
   updateBagPoint();
   if (nearBag(s.mesh.position)) {
@@ -2702,7 +2768,7 @@ function desktopClick(cx, cy) {
   if (hit?.object.userData.button) { pressButton(hit.object.userData.button, null); return; }
   if (hit?.object.userData.scrap) {
     const s = hit.object.userData.scrap;
-    if (s.logged) { s.desktopFly = true; return; }
+    if (s.logged) { if (IS_CLIENT()) net.send({ t: 'fly', id: s.id }); else s.desktopFly = true; return; }
     setTermMessage(storeScrap(s) ? `BAGGED ${s.code}` : 'SATCHEL FULL', '#ffcf6a');
     return;
   }
@@ -2716,6 +2782,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Backspace') pressKey('CLR');
   else if (e.key === 'r' || e.key === 'R') quickReload();
   else if (e.key === 'h' || e.key === 'H') toggleHolster();
+  else if ((e.key === 'f' || e.key === 'F') && IS_CLIENT()) net.send({ t: 'feedbag' });
   else if (e.key === 'f' || e.key === 'F') {
     // feed every logged piece in the satchel to the hopper
     camera.getWorldPosition(camWorld);
@@ -2733,6 +2800,468 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// =====================================================================
+// Start menu and co-op multiplayer
+// =====================================================================
+// In co-op the host's game runs the world (waves, enemies, scrap, the Ledger,
+// the map). Guests mirror it from ~20 snapshots a second and send their own
+// pose and actions (shots, button presses, grabbing and dropping scrap).
+const TYPES = Object.keys(ENEMY_TYPES), WEAP = ['pistol', 'shotgun', 'rifle'];
+const R3 = (v) => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
+const Q4 = (q) => [+q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)];
+const _np = new THREE.Vector3(), _nq = new THREE.Quaternion(), _ne = new THREE.Euler();
+const remoteFresh = () => ({ health: 100, dead: false, owned: { pistol: true, shotgun: false, rifle: false }, upgrades: { damage: 0, rate: 0, mag: 0 } });
+
+// ---- Other players' avatars ----
+const AV_COLORS = { h: 0xff6a2a, p1: 0x4a9aff, p2: 0x5aff8a, p3: 0xffd04a };
+const avSuit = art.lit({ color: 0x4a423c });
+function makeAvatar(pid) {
+  const color = AV_COLORS[pid] ?? 0xffffff;
+  const accent = new THREE.MeshBasicMaterial({ color });
+  const g = new THREE.Group();
+  scene.add(g);
+  const head = new THREE.Group();
+  g.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), avSuit));
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.06), accent);
+  visor.position.set(0, 0.01, -0.11);
+  head.add(visor);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.45, 3, 10), avSuit);
+  g.add(torso);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.05, 0.36), accent);
+  stripe.position.y = 0.2;
+  torso.add(stripe);
+  const left = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.12), avSuit);
+  g.add(left);
+  const right = new THREE.Group();
+  g.add(right);
+  right.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.12), avSuit));
+  const guns = {};
+  for (const w of WEAP) { const m = models[w].group.clone(); m.visible = false; right.add(m); guns[w] = m; }
+  const tag = art.makeScreen(0.24, 0.07, 128, 38);
+  tag.ctx.fillStyle = '#' + color.toString(16).padStart(6, '0'); tag.ctx.fillRect(0, 0, 128, 38);
+  tag.ctx.fillStyle = '#000'; tag.ctx.font = 'bold 28px monospace'; tag.ctx.textAlign = 'center'; tag.ctx.textBaseline = 'middle';
+  tag.ctx.fillText(pid === 'h' ? 'HOST' : pid.toUpperCase(), 64, 20);
+  tag.refresh();
+  g.add(tag.mesh);
+  return { g, head, torso, left, right, guns, tag };
+}
+function poseAvatar(av, pose, dt) {
+  const k = Math.min(1, dt * 15);
+  const h = pose.h;
+  av.head.position.lerp(_np.set(h[0], h[1], h[2]), k);
+  av.head.quaternion.slerp(_nq.set(h[3], h[4], h[5], h[6]), k);
+  _ne.setFromQuaternion(av.head.quaternion, 'YXZ');
+  av.torso.position.set(av.head.position.x, av.head.position.y - 0.55, av.head.position.z);
+  av.torso.rotation.set(0, _ne.y, 0);
+  av.tag.mesh.position.set(av.head.position.x, av.head.position.y + 0.28, av.head.position.z);
+  camera.getWorldPosition(_np); av.tag.mesh.lookAt(_np);
+  av.left.visible = !!pose.l;
+  if (pose.l) { av.left.position.lerp(_np.set(pose.l[0], pose.l[1], pose.l[2]), k); av.left.quaternion.slerp(_nq.set(pose.l[3], pose.l[4], pose.l[5], pose.l[6]), k); }
+  if (pose.r) { av.right.position.lerp(_np.set(pose.r[0], pose.r[1], pose.r[2]), k); av.right.quaternion.slerp(_nq.set(pose.r[3], pose.r[4], pose.r[5], pose.r[6]), k); }
+  for (const w of WEAP) av.guns[w].visible = !pose.hol && WEAP[pose.w] === w;
+}
+function dropAvatar(r) { if (r?.av) { r.av.g.removeFromParent(); r.av.tag.mesh.removeFromParent(); } }
+
+// ---- My pose, sent to the others ----
+function myPose() {
+  camera.getWorldPosition(_np); camera.getWorldQuaternion(_nq);
+  const out = { h: [...R3(_np), ...Q4(_nq)], w: WEAP.indexOf(G.weapon), hol: G.holstered ? 1 : 0, held: [] };
+  const lh = supportHand();
+  if (renderer.xr.isPresenting && lh) { lh.grip.getWorldPosition(_np); lh.grip.getWorldQuaternion(_nq); out.l = [...R3(_np), ...Q4(_nq)]; }
+  gun.getWorldPosition(_np); gun.getWorldQuaternion(_nq); out.r = [...R3(_np), ...Q4(_nq)];
+  for (const hd of hands) if (hd.held) { hd.held.mesh.getWorldPosition(_np); out.held.push([hd.held.id, ...R3(_np)]); }
+  return out;
+}
+
+// ---- Host side ----
+const scrapById = (id) => G.scraps.find(s => s.id === id);
+const enemyById = (id) => G.enemies.find(e => e.id === id);
+function anyRemoteAlive() { for (const r of remotes.values()) if (!r.dead) return true; return false; }
+function damageRemote(pid, amount) {
+  const r = remotes.get(pid);
+  if (!r || r.dead || G.state !== 'wave') return;
+  r.health -= amount;
+  r.hurt = (r.hurt ?? 0) + amount;
+  if (r.hurt > 4) { net.sendTo(pid, { t: 'ouch', a: r.hurt }); r.hurt = 0; }
+  if (r.health <= 0) { r.health = 0; r.dead = true; checkAllDown(); }
+}
+function checkAllDown() { if ((G.down || G.health <= 0) && !anyRemoteAlive()) gameOver(); }
+function reviveAll() {
+  if (G.down) { G.down = false; G.health = Math.max(G.health, 50); }
+  for (const r of remotes.values()) { r.dead = false; r.health = Math.max(r.health, 50); }
+}
+function holderOf(sc) {
+  if (sc.heldBy) return sc.heldBy.remote ?? 'h';
+  return sc.stored ? (sc.storedBy ?? 'h') : null;
+}
+function snapshot() {
+  const e = G.enemies.map(en => {
+    const p = en.group.position;
+    return [en.id, TYPES.indexOf(en.type), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), ...Q4(en.group.quaternion),
+      +(en.moveSpeed ?? 0).toFixed(2), (en.attacking ? 1 : 0) | (en.gold ? 2 : 0) | (en.carrying ? 4 : 0),
+      en.armPose ?? null, en.climb?.state ?? null, en.spec.boss ? +(en.hp / en.maxHp).toFixed(3) : null,
+      en.fireT !== undefined ? +en.fireT.toFixed(2) : null];
+  });
+  const s = G.scraps.map(sc => {
+    sc.mesh.getWorldPosition(_np); sc.mesh.getWorldQuaternion(_nq); _ne.setFromQuaternion(_nq);
+    return [sc.id, sc.code, sc.gold ? 1 : 0, ...R3(_np), +_ne.x.toFixed(2), +_ne.y.toFixed(2), +_ne.z.toFixed(2),
+      (sc.logged ? 1 : 0) | (sc.stored ? 8 : 0) | (sc.feeding > 0 ? 16 : 0), holderOf(sc), sc.storeSeq ?? 0];
+  });
+  const pl = [['h', myPose(), Math.ceil(G.health), G.down ? 1 : 0]];
+  for (const [pid, r] of remotes) pl.push([pid, r.pose ?? null, Math.ceil(r.health), r.dead ? 1 : 0]);
+  return {
+    t: 's', e, s, pl, pr: G.projectiles.map(p => R3(p.mesh.position)),
+    w: { st: G.state, wv: G.wave, cr: G.credits, wt: +G.waveTime.toFixed(1), en: G.entry, tm: termMessage, tc: termColor,
+      sb: [startBtn.label, startBtn.enabled], of: G.offer ? 1 : 0, map: map.getNet() },
+  };
+}
+function hostMessage(pid, m) {
+  const r = remotes.get(pid);
+  if (!r) return;
+  switch (m.t) {
+    case 'pose': {
+      r.pose = m;
+      (r.head ??= new THREE.Vector3()).set(m.h[0], m.h[1], m.h[2]);
+      r.av ??= makeAvatar(pid);
+      for (const [id, x, y, z] of m.held) { const sc = scrapById(id); if (sc?.heldBy?.remote === pid) sc.mesh.position.set(x, y, z); }
+      break;
+    }
+    case 'press': { const b = buttons[m.i]; if (b) { actingPlayer = pid; b.onPress(); actingPlayer = null; } break; }
+    case 'hit': { const en = enemyById(m.id); if (en) damageEnemy(en, m.d, !!m.w); break; }
+    case 'shot': remoteShot(m); net.send(m, pid); break;
+    case 'hold': {
+      const sc = scrapById(m.id);
+      if (!sc || sc.feeding > 0 || (sc.heldBy && sc.heldBy.remote !== pid)) break;
+      if (sc.stored) { if ((sc.storedBy ?? 'h') !== pid) break; sc.stored = false; sc.storedBy = null; scene.add(sc.mesh); }
+      sc.heldBy = { remote: pid }; sc.flying = false; sc.desktopFly = false;
+      break;
+    }
+    case 'drop': {
+      const sc = scrapById(m.id);
+      if (!sc) break;
+      if (sc.heldBy?.remote === pid) sc.heldBy = null;
+      if (!sc.mesh.parent && !sc.stored) scene.add(sc.mesh);
+      sc.mesh.position.set(m.p[0], m.p[1], m.p[2]);
+      if (m.bag) { actingPlayer = pid; storeScrap(sc); actingPlayer = null; break; }
+      if (inHopper(sc.mesh.position)) { feedHopper(sc); break; }
+      sc.vel.set(m.v[0], m.v[1], m.v[2]);
+      const speed = sc.vel.length();
+      sc.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(speed * 4);
+      sc.flying = speed > 0.4; sc.rest = 0;
+      break;
+    }
+    case 'fly': { const sc = scrapById(m.id); if (sc && sc.logged && !sc.heldBy) sc.desktopFly = true; break; }
+    case 'feedbag':
+      for (const sc of G.scraps.filter(x => x.stored && x.storedBy === pid && x.logged)) {
+        sc.stored = false; sc.storedBy = null; sc.mesh.position.set(HOPPER.x + 1.2, 1.3, HOPPER.z + 1.2); scene.add(sc.mesh); sc.desktopFly = true;
+      }
+      break;
+  }
+}
+function remoteShot(m) {
+  const o = V3(m.o[0], m.o[1], m.o[2]), d = V3(m.d[0], m.d[1], m.d[2]);
+  tracer(o, o.clone().addScaledVector(d, Math.min(30, map.rayDistance(o, d, 30))));
+  noise(WEAPONS[m.w]?.pitch * 3 || 2000, 0.1, 0.12);
+}
+// Host: guests' purchases come out of the shared credits
+function remoteBuy(pid, item) {
+  const r = remotes.get(pid);
+  if (!r) return;
+  if (item === 'repair') {
+    const cost = price(REPAIR.price);
+    if (G.credits < cost || r.health >= G.maxHealth || r.dead) return;
+    G.credits -= cost; r.health = Math.min(G.maxHealth, r.health + REPAIR.amount);
+  } else {
+    const cost = price(WEAPONS[item].price);
+    if (r.owned[item] || G.credits < cost) return;
+    G.credits -= cost; r.owned[item] = true;
+    net.sendTo(pid, { t: 'grant', kind: 'weapon', item });
+  }
+  ledger.observe('bought', { item: item === 'repair' ? 'repair' : WEAPONS[item].name.toLowerCase() });
+  drawShop();
+}
+function remoteUpgrade(pid, u) {
+  const r = remotes.get(pid), spec = UPGRADES[u];
+  if (!r) return;
+  const lvl = r.upgrades[u], cost = price(spec.base * (lvl + 1));
+  if (lvl >= spec.max || G.credits < cost) return;
+  G.credits -= cost; r.upgrades[u]++;
+  net.sendTo(pid, { t: 'grant', kind: 'upgrade', item: u });
+  ledger.observe('bought', { item: spec.label });
+  drawShop();
+}
+
+// ---- Guest side ----
+let netProjMeshes = [];
+function clientMessage(m) {
+  switch (m.t) {
+    case 's': applySnapshot(m); break;
+    case 'say': speak(m.text); break;
+    case 'mood': Object.assign(ledger.mood, m.m); Object.assign(ledger.memory.interests, m.i); break;
+    case 'start': leaveMenu(); break;
+    case 'shot': remoteShot(m); break;
+    case 'kill': spawnGibs(V3(m.p[0], m.p[1], m.p[2]), m.n); noise(500, 0.25, 0.3); tone(110, 0.25, 0.15, 'sawtooth', 40); break;
+    case 'ouch': G.damageFlash = Math.min(0.5, G.damageFlash + m.a * 0.04); for (const h of hands) pulse(h, 0.8, 60); noise(150, 0.15, 0.25); break;
+    case 'grant':
+      if (m.kind === 'weapon') { G.owned[m.item] = true; equip(m.item); tone(330, 0.15, 0.15); setTimeout(() => tone(500, 0.2, 0.15), 120); }
+      else { G.upgrades[m.item]++; tone(330, 0.15, 0.15); setTimeout(() => tone(660, 0.2, 0.15), 120); }
+      drawShop();
+      break;
+    case 'over':
+      G.state = 'gameover'; clearProjectiles();
+      showDeathScreen(m.remark);
+      tone(80, 2, 0.35, 'sawtooth', 25);
+      break;
+    case 'restart': clientReset(); break;
+  }
+}
+function applySnapshot(m) {
+  // enemies
+  const seenE = new Set();
+  for (const [id, ti, x, y, z, qx, qy, qz, qw, ms, flags, arm, climb, hpr, fireT] of m.e) {
+    seenE.add(id);
+    let en = enemyById(id);
+    if (!en) {
+      const type = TYPES[ti], built = buildEnemy(type);
+      en = { id, type, spec: ENEMY_TYPES[type], ...built, hp: 1, maxHp: 1, t: Math.random() * 10, flash: 0, puppet: true, net: { p: V3(x, y, z), q: new THREE.Quaternion(qx, qy, qz, qw) } };
+      for (const hb of built.hitboxes) hb.userData.enemy = en;
+      if (type === 'crawler') en.climb = { state: 'ground' };
+      if (en.spec.boss) { en.bar = art.makeScreen(1.6, 0.14, 256, 24); en.bar.mesh.position.set(0, 4.0 / en.group.scale.y, 0); en.bar.mesh.scale.setScalar(1 / en.group.scale.y); en.group.add(en.bar.mesh); }
+      en.group.position.set(x, y, z); en.group.quaternion.set(qx, qy, qz, qw);
+      scene.add(en.group);
+      G.enemies.push(en);
+    }
+    en.net.p.set(x, y, z); en.net.q.set(qx, qy, qz, qw);
+    en.moveSpeed = ms; en.attacking = !!(flags & 1); en.gold = !!(flags & 2); en.carrying = flags & 4 ? {} : null;
+    en.armPose = arm ?? undefined; en.fireT = fireT ?? undefined;
+    if (en.climb && climb) en.climb.state = climb;
+    if (hpr !== null && en.bar && Math.abs(en.hp - hpr) > 0.001) { en.hp = hpr; en.maxHp = 1; drawBossBar(en); }
+  }
+  for (const en of [...G.enemies]) if (!seenE.has(en.id)) { en.group.removeFromParent(); G.enemies.splice(G.enemies.indexOf(en), 1); }
+  // scrap
+  const seenS = new Set();
+  for (const [id, code, gold, x, y, z, rx, ry, rz, flags, holder, seq] of m.s) {
+    seenS.add(id);
+    let sc = scrapById(id);
+    if (!sc) { sc = spawnScrap(V3(x, 0, z), 0, !!gold, code, id); sc.mesh.position.set(x, y, z); }
+    sc.net = { p: V3(x, y, z), r: [rx, ry, rz] };
+    const logged = !!(flags & 1);
+    if (logged && !sc.logged) { sc.logged = true; art.drawBarcode(sc.canvas, sc.code, { gold: sc.gold, logged: true }); sc.tex.needsUpdate = true; }
+    sc.feeding = flags & 16 ? 1 : 0;
+    sc.storedBy = holder; sc.storeSeq = seq;
+    const heldByMe = hands.some(h => h.held === sc);
+    sc.stored = !!(flags & 8);
+    if (sc.stored) sc.mesh.removeFromParent();
+    else if (!heldByMe && !sc.mesh.parent) scene.add(sc.mesh);
+    sc.remoteHeld = !!holder && !sc.stored && holder !== net.myId;
+  }
+  for (const sc of [...G.scraps]) if (!seenS.has(sc.id)) { for (const h of hands) if (h.held === sc) h.held = null; removeScrap(sc); }
+  G.bag = G.scraps.filter(sc => sc.stored && sc.storedBy === net.myId).sort((a, b) => a.storeSeq - b.storeSeq);
+  // enemy projectiles
+  while (netProjMeshes.length < m.pr.length) { const pm = new THREE.Mesh(projGeo, projMat); scene.add(pm); netProjMeshes.push(pm); }
+  netProjMeshes.forEach((pm, i) => { pm.visible = i < m.pr.length; if (pm.visible) pm.position.set(...m.pr[i]); });
+  // players
+  const seenP = new Set();
+  for (const [pid, pose, health, dead] of m.pl) {
+    if (pid === net.myId) { G.health = health; G.down = !!dead; continue; }
+    seenP.add(pid);
+    let r = remotes.get(pid);
+    if (!r) { r = {}; remotes.set(pid, r); }
+    r.pose = pose;
+    if (pose) r.av ??= makeAvatar(pid);
+  }
+  for (const [pid, r] of remotes) if (!seenP.has(pid)) { dropAvatar(r); remotes.delete(pid); }
+  // world
+  const w = m.w;
+  if (G.state !== 'menu') {
+    if (w.st !== 'gameover' || G.state === 'gameover') G.state = w.st;
+    G.wave = w.wv; G.credits = w.cr; G.waveTime = w.wt;
+  }
+  if (w.en !== G.entry) { G.entry = w.en; drawTerminal(); }
+  if (w.tm !== termMessage || w.tc !== termColor) setTermMessage(w.tm, w.tc);
+  startBtn.set(w.sb[0], w.sb[1]);
+  showWagerButtons(!!w.of);
+  map.setNet(w.map);
+}
+// Guests: smooth the mirrored enemies toward the latest snapshot and animate them
+function clientUpdate(dt) {
+  camera.getWorldPosition(camWorld);
+  for (const en of G.enemies) {
+    en.t += dt;
+    en.group.position.lerp(en.net.p, Math.min(1, dt * 12));
+    en.group.quaternion.slerp(en.net.q, Math.min(1, dt * 12));
+    en.animate(en, dt, camWorld);
+    en.flash -= dt;
+    en.body.emissive.setHex(en.flash > 0 ? 0xff3010 : (en.gold ? 0x3a2a00 : 0x000000));
+    if (en.parts.core) en.parts.core.scale.setScalar(1 + Math.sin(en.t * 6) * 0.1);
+  }
+}
+function clientScraps(dt) {
+  for (const s of G.scraps) {
+    if (s.stored || s.heldBy || !s.net) continue;
+    s.mesh.position.lerp(s.net.p, Math.min(1, dt * 12));
+    s.mesh.rotation.set(s.net.r[0], s.net.r[1], s.net.r[2]);
+    let near = false;
+    for (const h of hands) { if (!h.inputSource || h.held) continue; h.grip.getWorldPosition(handWorld); if (handWorld.distanceTo(s.mesh.position) < GRAB_REACH) near = true; }
+    s.halo.scale.setScalar(near ? 0.9 : 0.55);
+  }
+  updateHatch(dt);
+}
+function clientReset() {
+  for (const en of [...G.enemies]) en.group.removeFromParent();
+  G.enemies = [];
+  for (const s of [...G.scraps]) removeScrap(s);
+  for (const h of hands) { h.held = null; h.gunGrab = null; }
+  Object.assign(G, {
+    health: G.maxHealth, down: false, owned: { pistol: true, shotgun: false, rifle: false }, guns: freshGuns(), kick: 0, bloom: 0,
+    upgrades: { damage: 0, rate: 0, mag: 0 }, stats: freshStats(), faceHugger: null, holstered: false, bag: [],
+  });
+  deathPanel.visible = false;
+  mountGun();
+  equip('pistol');
+}
+
+// ---- Shared per-frame networking ----
+let netT = 0, moodT = 0;
+function netTick(dt) {
+  if (net.role === 'solo') return;
+  for (const r of remotes.values()) if (r.pose && r.av) poseAvatar(r.av, r.pose, dt);
+  netT -= dt;
+  if (netT > 0) return;
+  netT = 0.05;
+  if (IS_HOST()) {
+    if (G.state === 'wave') for (const [pid, r] of remotes) {
+      if (!r.head || r.dead) continue;
+      const lava = map.hazardAt(r.head.x, r.head.z);
+      if (lava) damageRemote(pid, lava * 0.05);
+    }
+    if (net.peers.length) net.send(snapshot());
+    moodT -= 0.05;
+    if (moodT <= 0) { moodT = 1; net.send({ t: 'mood', m: ledger.mood, i: ledger.interests }); }
+  } else if (IS_CLIENT()) {
+    net.send({ t: 'pose', ...myPose() });
+  }
+}
+net.onMessage = (from, m) => { if (IS_HOST()) hostMessage(from, m); else clientMessage(m); };
+net.onPeer = (pid, joined) => {
+  if (joined) {
+    remotes.set(pid, remoteFresh());
+    if (G.state !== 'menu') net.sendTo(pid, { t: 'start' });
+    speak(`New unit connected. Designation ${pid.toUpperCase()}.`);
+  } else {
+    const r = remotes.get(pid);
+    dropAvatar(r);
+    remotes.delete(pid);
+    for (const sc of G.scraps) {
+      if (sc.heldBy?.remote === pid) sc.heldBy = null;
+      if (sc.stored && sc.storedBy === pid) { sc.stored = false; sc.storedBy = null; sc.mesh.position.set(0, 1, 2); scene.add(sc.mesh); }
+    }
+    speak(`Unit ${pid.toUpperCase()} disconnected. Their debt remains.`);
+  }
+  drawMenu();
+};
+net.onLost = () => {
+  clientReset();
+  for (const r of remotes.values()) dropAvatar(r);
+  remotes.clear();
+  net.leave();
+  enterMenu('main', 'Lost the connection to the host.');
+};
+
+// ---- The menu panel (in VR it floats in front of you; on a computer, click it) ----
+const menu = new THREE.Group();
+menu.position.set(0, 1.5, -0.85);
+scene.add(menu);
+const menuScreen = art.makeScreen(1.3, 0.9, 640, 443);
+menu.add(menuScreen.mesh);
+let menuPage = 'main', menuStatus = '', menuEntry = '';
+const menuBtns = {};
+function menuButton(page, label, x, y, w, h, onPress) {
+  const b = art.makeButton(w, h, label, onPress, buttons);
+  b.local = true;
+  b.mesh.position.set(x, y, 0.012);
+  menu.add(b.mesh);
+  (menuBtns[page] ??= []).push(b);
+  return b;
+}
+menuButton('main', 'PLAY SOLO', 0, 0.06, 0.6, 0.11, () => { net.leave(); leaveMenu(); });
+menuButton('main', 'HOST CO-OP', -0.165, -0.08, 0.31, 0.1, () => hostGame());
+menuButton('main', 'JOIN CO-OP', 0.165, -0.08, 0.31, 0.1, () => { menuEntry = ''; menuStatus = 'Type the 4-digit room code from the host.'; showMenuPage('join'); });
+menuButton('main', 'HOW TO PLAY', 0, -0.21, 0.6, 0.09, () => showMenuPage('help'));
+['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'JOIN'].forEach((k, i) => {
+  menuButton('join', k, -0.2 + (i % 3) * 0.2, 0.06 - Math.floor(i / 3) * 0.085, 0.18, 0.075, () => {
+    if (k === 'CLR') menuEntry = '';
+    else if (k === 'JOIN') joinGame(menuEntry);
+    else if (menuEntry.length < 4) menuEntry += k;
+    drawMenu();
+  });
+});
+menuButton('join', 'BACK', 0, -0.32, 0.3, 0.07, () => { net.leave(); showMenuPage('main', ''); });
+menuButton('host', 'START GAME', 0, -0.12, 0.6, 0.12, () => { net.send({ t: 'start' }); leaveMenu(); });
+menuButton('host', 'CANCEL', 0, -0.27, 0.3, 0.08, () => { net.leave(); remotes.clear(); showMenuPage('main', ''); });
+menuButton('wait', 'LEAVE', 0, -0.25, 0.3, 0.08, () => { net.leave(); clientReset(); showMenuPage('main', ''); });
+menuButton('help', 'BACK', 0, -0.33, 0.3, 0.07, () => showMenuPage('main'));
+const HELP = [
+  'Shoot: right trigger. A drops the mag, B racks.',
+  'Reload: take a mag from your left hip, push it in.',
+  'Walk: left stick. Turn: right stick.',
+  'Grab scrap: reach it and squeeze grip.',
+  'Type its barcode on the keypad, then feed the hopper.',
+  'Satchel: let go of scrap over your shoulder.',
+  'Holster: right hand to right hip, squeeze grip.',
+  'Crawler on your face? Grab it and pull.',
+];
+function drawMenu() {
+  const g = menuScreen.ctx, W = 640, H = 443;
+  g.fillStyle = '#0c0403'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#ff5a1a'; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  g.fillStyle = '#ff6a2a'; g.font = 'bold 58px Impact, sans-serif'; g.fillText('SCRAP LEDGER', W / 2, 18);
+  g.fillStyle = '#9a6a5a'; g.font = '18px monospace'; g.fillText('TITHE RECLAMATION WORKS', W / 2, 84);
+  g.fillStyle = '#ffd8c0'; g.font = 'bold 22px monospace';
+  if (menuPage === 'join') { g.font = 'bold 54px monospace'; g.fillText((menuEntry + '____').slice(0, 4).split('').join(' '), W / 2, 116); }
+  if (menuPage === 'host') {
+    g.font = 'bold 26px monospace'; g.fillText(net.code ? `ROOM CODE` : 'OPENING ROOM...', W / 2, 120);
+    if (net.code) { g.fillStyle = '#ffcf6a'; g.font = 'bold 64px monospace'; g.fillText(net.code.split('').join(' '), W / 2, 150); }
+    g.fillStyle = '#ffd8c0'; g.font = '22px monospace'; g.fillText(`PLAYERS ${1 + remotes.size} / 4`, W / 2, 226);
+  }
+  if (menuPage === 'help') { g.textAlign = 'left'; g.font = '19px monospace'; HELP.forEach((l, i) => g.fillText(l, 36, 116 + i * 30)); g.textAlign = 'center'; }
+  if (menuStatus) { g.fillStyle = '#ffcf6a'; g.font = '19px monospace'; art.wrapText(g, menuStatus, W - 60).slice(0, 2).forEach((l, i) => g.fillText(l, W / 2, (menuPage === 'main' ? 108 : menuPage === 'host' ? 258 : menuPage === 'wait' ? 140 : 180) + i * 24)); }
+  menuScreen.refresh();
+}
+function showMenuPage(page, status) {
+  menuPage = page;
+  if (status !== undefined) menuStatus = status;
+  for (const [p, list] of Object.entries(menuBtns)) for (const b of list) b.mesh.visible = p === page;
+  drawMenu();
+}
+function enterMenu(page = 'main', status = '') {
+  G.state = 'menu';
+  menu.visible = true;
+  startBtn.set('START WAVE', false);
+  showMenuPage(page, status);
+}
+function leaveMenu() {
+  menu.visible = false;
+  for (const list of Object.values(menuBtns)) for (const b of list) b.mesh.visible = false;
+  if (G.state === 'menu') G.state = 'intermission';
+  if (!IS_CLIENT()) { startBtn.set('START WAVE', true); setTermMessage('ENTER SCRAP CODE'); }
+  tone(220, 0.3, 0.12, 'triangle', 660);
+}
+function hostGame() {
+  if (!net.available) { showMenuPage('main', 'Co-op could not load (no connection to the multiplayer service).'); return; }
+  showMenuPage('host', 'Tell your friends the code. Start when everyone is in.');
+  net.host(() => drawMenu(), (e) => showMenuPage('main', `Could not open a room (${e.type || 'error'}).`));
+}
+function joinGame(code) {
+  if (code.length !== 4) { menuStatus = 'The room code has 4 digits.'; drawMenu(); return; }
+  if (!net.available) { menuStatus = 'Co-op could not load (no connection to the multiplayer service).'; drawMenu(); return; }
+  menuStatus = 'Connecting...'; drawMenu();
+  net.join(code, (pid) => showMenuPage('wait', `Connected as ${pid.toUpperCase()}. Waiting for the host to start.`),
+    (e) => { net.leave(); menuStatus = e.type === 'timeout' || e.type === 'peer-unavailable' ? 'No room with that code.' : `Could not connect (${e.type || 'error'}).`; drawMenu(); });
+}
 
 // =====================================================================
 // Atmosphere: the pit reacts to the Ledger's anger and your health
@@ -2769,6 +3298,21 @@ function updateAtmosphere(dt, t) {
 const clock = new THREE.Clock();
 drawTerminal(); drawShop(); drawWrist();
 ledger.greet();
+enterMenu('main', '');
+
+// Loading screen: build every enemy model up front (no hitch on first spawn), then reveal the game
+(async () => {
+  const bar = document.getElementById('loadbar'), msg = document.getElementById('loadmsg');
+  const types = Object.keys(ENEMY_TYPES);
+  for (let i = 0; i < types.length; i++) {
+    if (msg) msg.textContent = `Assembling ${types[i]}s...`;
+    if (bar) bar.style.width = `${60 + ((i + 1) / types.length) * 40}%`;
+    await new Promise(r => setTimeout(r, 30));
+    buildEnemy(types[i]); // caches the template
+  }
+  if (msg) msg.textContent = 'Ready.';
+  setTimeout(() => document.getElementById('loader')?.classList.add('done'), 250);
+})();
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -2779,13 +3323,12 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting) keepInBounds();
   updateGuns(dt);
   updateHands(dt);
-  updateWave(dt);
-  updateEnemies(dt);
-  updateProjectiles(dt);
+  if (IS_CLIENT()) clientUpdate(dt); // guests mirror the host's world
+  else { updateWave(dt); updateEnemies(dt); updateProjectiles(dt); }
   updateAtmosphere(dt, t);
   camera.getWorldPosition(camWorld);
   map.update(dt, t, ledger.mood, camWorld);
-  const lava = G.state === 'wave' ? map.hazardAt(camWorld.x, camWorld.z) : 0;
+  const lava = G.state === 'wave' && !IS_CLIENT() ? map.hazardAt(camWorld.x, camWorld.z) : 0;
   if (lava) {
     hurtPlayer(lava * dt);
     lavaT -= dt;
@@ -2793,7 +3336,8 @@ renderer.setAnimationLoop(() => {
   }
   updateScraps(dt);
   updateGibs(dt);
-  ledger.update(dt, G.state === 'intermission');
+  if (!IS_CLIENT()) ledger.update(dt, G.state === 'intermission');
+  netTick(dt);
   updateSpeech(dt);
   updateEye(dt, t);
 
@@ -2803,7 +3347,7 @@ renderer.setAnimationLoop(() => {
   for (const tr of tracers) if (tr.life > 0) { tr.life -= dt; if (tr.life <= 0) tr.line.visible = false; }
   for (const g of gates) { g.glow = Math.max(0, g.glow - dt); g.mat.color.setRGB(0.05 + g.glow * 0.9, 0.004 + g.glow * 0.15, 0.002); }
   G.damageFlash = Math.max(0, G.damageFlash - dt * 0.8);
-  vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0) + (G.faceHugger ? 0.3 : 0);
+  vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0) + (G.faceHugger ? 0.3 : 0) + (G.down ? 0.4 : 0);
   for (const b of buttons) {
     const hovered = hands.some(h => h.hoverButton === b);
     if (hovered !== b.hovered) { b.hovered = hovered; b.draw(); }
@@ -2837,7 +3381,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
