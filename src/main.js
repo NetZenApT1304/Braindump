@@ -184,7 +184,7 @@ scene.add(embers);
 // The Ledger's body: a giant eye and a wall screen
 // =====================================================================
 const eye = new THREE.Group();
-eye.position.set(0, 8.2, -10.4);
+eye.position.set(0, 10.2, -10.6); // above the catwalk and the screen
 scene.add(eye);
 const eyeShell = new THREE.Mesh(new THREE.SphereGeometry(1.5, 32, 20), darkMetal);
 eye.add(eyeShell);
@@ -209,7 +209,7 @@ scene.add(eyeTarget);
 const MOOD_COLORS = { anger: '#ff1a0a', amusement: '#ff7a1a', curiosity: '#ffd23a', boredom: '#8a7a9a' };
 
 const ledgerScreen = art.makeScreen(7.5, 2.5, 1024, 342);
-ledgerScreen.mesh.position.set(0, 4.4, -10.9);
+ledgerScreen.mesh.position.set(0, 6.4, -10.0); // clear of the catwalk below
 scene.add(ledgerScreen.mesh);
 
 const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };

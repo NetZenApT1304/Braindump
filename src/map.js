@@ -113,6 +113,10 @@ export function buildMap(scene) {
     lamp: new THREE.MeshBasicMaterial({ color: 0xffd080 }),
     lava: new THREE.MeshBasicMaterial({ map: lavaTex }),
     molten: new THREE.MeshBasicMaterial({ color: 0xffb040 }),
+    // Corridors are softly self-lit so they never go pitch black (no extra lights needed)
+    corrWall: new THREE.MeshStandardMaterial({ map: wallTex, emissive: 0xa8684a, emissiveMap: wallTex, roughness: 0.9, metalness: 0.3 }),
+    corrFloorLit: new THREE.MeshStandardMaterial({ map: corrFloorTex, emissive: 0x7a5434, emissiveMap: corrFloorTex, roughness: 0.8, metalness: 0.5 }),
+    ceilLight: new THREE.MeshBasicMaterial({ color: 0xffd6a0 }),
     gateOff: null,
   };
 
@@ -431,25 +435,37 @@ export function buildMap(scene) {
   put(box(4.2, 0.03, 0.1), M.hazard, 30.5, 0.02, -2);
 
   // ------------------------------------------------------------------ CORRIDORS
-  function corridor(x0, x1, z0, z1, alongZ) {
-    put(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), M.corrFloor, (x0 + x1) / 2, 0.005, (z0 + z1) / 2);
+  // Floor guide strips per door: dim amber normally, pulsing red when that door is sealed
+  const stripMats = { north: new THREE.MeshBasicMaterial({ color: 0x8a4a10 }), east: new THREE.MeshBasicMaterial({ color: 0x8a4a10 }), back: new THREE.MeshBasicMaterial({ color: 0x8a4a10 }) };
+  function corridor(x0, x1, z0, z1, alongZ, doorName) {
+    put(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), M.corrFloorLit, (x0 + x1) / 2, 0.005, (z0 + z1) / 2);
+    // ceiling light panels every 3 m, and guide strips along both walls
+    const len = alongZ ? z1 - z0 : x1 - x0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    for (let d = 1.5; d < len; d += 3) {
+      if (alongZ) put(box(0.9, 0.05, 0.35), M.ceilLight, cx, CORR_H - 0.03, z0 + d);
+      else put(box(0.35, 0.05, 0.9), M.ceilLight, x0 + d, CORR_H - 0.03, cz);
+    }
+    for (const s of [-1, 1]) {
+      if (alongZ) put(box(0.06, 0.04, len), stripMats[doorName], cx + s * 1.36, 0.03, cz);
+      else put(box(len, 0.04, 0.06), stripMats[doorName], cx, 0.03, cz + s * 1.36);
+    }
     put(box(x1 - x0 + 0.8, 0.3, z1 - z0 + 0.8), M.metal, (x0 + x1) / 2, CORR_H + 0.15, (z0 + z1) / 2, 0, 0, 0, true);
     // ceiling pipes
     if (alongZ) { for (const dx of [-0.9, 0.9]) put(cylZ(0.1, z1 - z0), M.rust, (x0 + x1) / 2 + dx, CORR_H - 0.2, (z0 + z1) / 2); }
     else { for (const dz of [-0.9, 0.9]) put(cylX(0.1, x1 - x0), M.rust, (x0 + x1) / 2, CORR_H - 0.2, (z0 + z1) / 2 + dz); }
   }
-  corridor(-1.6, 1.6, -22, -11.8, true);
-  wallBetween(-1.6, -22, -1.6, -11.85, CORR_H, 0.4, M.wall);
-  wallBetween(1.6, -22, 1.6, -11.85, CORR_H, 0.4, M.wall);
-  corridor(11.8, 22, -1.6, 1.6, false);
-  wallBetween(11.85, -1.6, 22, -1.6, CORR_H, 0.4, M.wall);
-  wallBetween(11.85, 1.6, 22, 1.6, CORR_H, 0.4, M.wall);
-  corridor(10, 30.1, -32.1, -28.9, false);
-  wallBetween(10, -32.1, 30.1, -32.1, CORR_H, 0.4, M.wall);
-  wallBetween(10, -28.9, 26.9, -28.9, CORR_H, 0.4, M.wall);
-  corridor(26.9, 30.1, -28.9, -10, true);
-  wallBetween(26.9, -28.9, 26.9, -10, CORR_H, 0.4, M.wall);
-  wallBetween(30.1, -32.1, 30.1, -10, CORR_H, 0.4, M.wall);
+  corridor(-1.6, 1.6, -22, -11.8, true, 'north');
+  wallBetween(-1.6, -22, -1.6, -11.85, CORR_H, 0.4, M.corrWall);
+  wallBetween(1.6, -22, 1.6, -11.85, CORR_H, 0.4, M.corrWall);
+  corridor(11.8, 22, -1.6, 1.6, false, 'east');
+  wallBetween(11.85, -1.6, 22, -1.6, CORR_H, 0.4, M.corrWall);
+  wallBetween(11.85, 1.6, 22, 1.6, CORR_H, 0.4, M.corrWall);
+  corridor(10, 30.1, -32.1, -28.9, false, 'back');
+  wallBetween(10, -32.1, 30.1, -32.1, CORR_H, 0.4, M.corrWall);
+  wallBetween(10, -28.9, 26.9, -28.9, CORR_H, 0.4, M.corrWall);
+  corridor(26.9, 30.1, -28.9, -10, true, 'back');
+  wallBetween(26.9, -28.9, 26.9, -10, CORR_H, 0.4, M.corrWall);
+  wallBetween(30.1, -32.1, 30.1, -10, CORR_H, 0.4, M.corrWall);
 
   // Blast doors (the Ledger can seal one per wave)
   const doors = [];
@@ -693,6 +709,11 @@ export function buildMap(scene) {
       for (const h of d.halves) h.mesh.position.x = h.s * (0.81 + d.open * 1.62);
     }
     M.warn.color.setRGB(doors.some(d => d.sealed) ? 0.5 + 0.5 * Math.sin(t * 8) : 0.2, 0.02, 0.01);
+    for (const d of doors) {
+      const pulse = 0.6 + 0.4 * Math.sin(t * 6);
+      if (d.sealed) stripMats[d.name].color.setRGB(pulse, 0.05, 0.02);
+      else stripMats[d.name].color.setRGB(0.55, 0.28, 0.06);
+    }
     for (const b of barriers) {
       // never raise a barrier through the player
       const blocked = b.target > b.level && playerPos && Math.hypot(playerPos.x - b.x, playerPos.z - b.z) < 1.2;
