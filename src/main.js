@@ -300,11 +300,12 @@ function makeConsole(x, z) {
   group.position.set(x, 0, z);
   group.lookAt(0, 0, 0);
   scene.add(group);
-  const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.0, 0.36), darkMetal);
-  pedestal.position.y = 0.5;
+  // The stand stays below and behind the tilted panel so it never covers buttons
+  const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.3), darkMetal);
+  pedestal.position.set(0, 0.4, -0.05);
   group.add(pedestal);
   const deck = new THREE.Group();
-  deck.position.set(0, 1.08, 0.06);
+  deck.position.set(0, 1.1, 0.06);
   deck.rotation.x = -0.55;
   group.add(deck);
   const back = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.64, 0.03), darkMetal);
@@ -1335,6 +1336,6 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, startWave, submitCode, pressKey, feedHopper, buy, equip,
+  G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, equip,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };
