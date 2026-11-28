@@ -626,8 +626,15 @@ export function buildMap(scene) {
     return true;
   }
   // Does a point (a projectile or a thrown object) hit a wall or a piece of cover?
+  // Open air inside the real wall surfaces (a little wider than where you can stand)
+  function inSpace(x, z) {
+    let ok = Math.hypot(x, z) < HUB_R;
+    if (!ok) for (const k in ROOMS) if (inRect(ROOMS[k], x, z, 0.3)) { ok = true; break; }
+    if (!ok) for (const k in CORRIDORS) if (inRect(CORRIDORS[k], x, z, 0.2)) { ok = true; break; }
+    return ok && !sealedAt(x, z, 0);
+  }
   function blocksPoint(p) {
-    if (!isWalkable(p.x, p.z, 0)) return true;
+    if (!inSpace(p.x, p.z)) return true;
     for (const o of obstacles) {
       if (!o.active() || p.y > o.top) continue;
       if (o.kind === 'circle') { if (Math.hypot(p.x - o.x, p.z - o.z) < o.r) return true; continue; }
@@ -636,6 +643,39 @@ export function buildMap(scene) {
     }
     return false;
   }
+  // Climbable wall surfaces for crawlers: [x0, z0, x1, z1, inward normal x, z]
+  const FACES = [
+    // foundry (north wall only between the furnaces)
+    [-9.7, -22.3, -1.6, -22.3, 0, -1], [1.6, -22.3, 9.7, -22.3, 0, -1],
+    [9.7, -39.7, 9.7, -32.1, -1, 0], [9.7, -28.9, 9.7, -22.3, -1, 0], [-9.7, -39.7, -9.7, -22.3, 1, 0],
+    [-9.7, -39.7, -7.6, -39.7, 0, 1], [-4.4, -39.7, -1.6, -39.7, 0, 1], [1.6, -39.7, 4.4, -39.7, 0, 1], [7.6, -39.7, 9.7, -39.7, 0, 1],
+    // scrapyard
+    [22.3, -9.7, 22.3, -1.6, 1, 0], [22.3, 1.6, 22.3, 9.7, 1, 0], [22.3, -9.7, 26.9, -9.7, 0, 1], [30.1, -9.7, 37.7, -9.7, 0, 1],
+    [37.7, -9.7, 37.7, 9.7, -1, 0], [22.3, 9.7, 37.7, 9.7, 0, -1],
+    // corridors
+    [-1.4, -22, -1.4, -11.85, 1, 0], [1.4, -22, 1.4, -11.85, -1, 0],
+    [11.85, -1.4, 22, -1.4, 0, 1], [11.85, 1.4, 22, 1.4, 0, -1],
+    [10, -31.9, 30.1, -31.9, 0, 1], [10, -29.1, 26.9, -29.1, 0, -1],
+    [27.1, -28.9, 27.1, -10, 1, 0], [29.9, -32.1, 29.9, -10, -1, 0],
+  ];
+  // Nearest climbable wall: distance in front of it, inward normal, and the closest point on it
+  function wallFace(x, z) {
+    let best = null;
+    const r = Math.hypot(x, z);
+    if (r > 6 && r < HUB_R + 0.3) {
+      const inGap = (Math.abs(x) < 1.7 && z < 0) || (Math.abs(z) < 1.7 && x > 0); // corridor mouths
+      if (!inGap) { const nx = -x / r, nz = -z / r; best = { d: Math.max(0, HUB_R - r), nx, nz, px: -nx * HUB_R, pz: -nz * HUB_R }; }
+    }
+    for (const [x0, z0, x1, z1, nx, nz] of FACES) {
+      const vx = x1 - x0, vz = z1 - z0, t = ((x - x0) * vx + (z - z0) * vz) / (vx * vx + vz * vz);
+      if (t < 0 || t > 1) continue;
+      const fx = x0 + vx * t, fz = z0 + vz * t, d = (x - fx) * nx + (z - fz) * nz;
+      if (d < -0.3 || d > 3.5) continue;
+      if (!best || d < best.d) best = { d: Math.max(0, d), nx, nz, px: fx, pz: fz };
+    }
+    return best;
+  }
+
   // How far a bullet travels before a wall, cover or the floor stops it (cheap ray march)
   const _rp = new THREE.Vector3();
   function rayDistance(origin, dir, max) {
@@ -763,7 +803,7 @@ export function buildMap(scene) {
 
   return {
     gates, solids, doors, barriers, logs: story.logs,
-    isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle,
+    isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle, wallFace, inSpace,
     nextWaypoint, hazardAt, reshape, calm, update, rayDistance,
     addCircle: (x, z, r) => addCircle(x, z, r, 1.5),
     get flooded() { return flooded; },

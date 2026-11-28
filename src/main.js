@@ -1086,8 +1086,10 @@ function buildEnemy(type) {
   let hitbox;
   if (type === 'crawler') {
     add(new THREE.BoxGeometry(0.5, 0.18, 0.7), body, 0, 0.25, 0);
-    add(new THREE.SphereGeometry(0.05, 8, 6), eyeMat, -0.1, 0.3, 0.36);
-    add(new THREE.SphereGeometry(0.05, 8, 6), eyeMat, 0.1, 0.3, 0.36);
+    add(new THREE.SphereGeometry(0.07, 8, 6), eyeMat, -0.11, 0.3, 0.36);
+    add(new THREE.SphereGeometry(0.07, 8, 6), eyeMat, 0.11, 0.3, 0.36);
+    add(new THREE.SphereGeometry(0.045, 8, 6), eyeMat, 0, 0.33, 0.37);
+    add(new THREE.BoxGeometry(0.08, 0.03, 0.6), eyeMat, 0, 0.35, -0.02); // glowing spine so you can spot it on a wall
     parts.legs = [];
     for (const sx of [-1, 1]) for (const sz of [-0.25, 0, 0.25]) {
       const leg = add(new THREE.BoxGeometry(0.35, 0.04, 0.04), body, sx * 0.35, 0.18, sz);
@@ -1191,6 +1193,7 @@ function spawnEnemy(type, gold) {
     fireT: 1.5 + Math.random() * 2, summonT: 10, coreFlash: 0, carrying: null,
   };
   for (const hb of built.hitboxes) hb.userData.enemy = e;
+  if (type === 'crawler') e.climb = { state: 'ground', h: 0, vy: 0, cooldown: 1 + Math.random() * 2, climbH: 1.5 + Math.random() * 1.5, climber: Math.random() < 0.75 };
   G.enemies.push(e);
   noise(200, 0.4, 0.15);
   tone(700 + Math.random() * 300, 0.35, 0.05, 'sawtooth', 160); // screech
@@ -1308,6 +1311,114 @@ function rangedLogic(e, dt) {
   }
 }
 
+// ---- Crawlers: run up the walls, follow them toward you, then pounce ----
+const wallQ = new THREE.Quaternion(), crawlM = new THREE.Matrix4(), crawlEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const cUp = new THREE.Vector3(), cFwd = new THREE.Vector3(), cRight = new THREE.Vector3();
+// Step a crawler off the wall back into space where it can walk
+function toWalkable(p, nx, nz) {
+  for (let i = 0; i < 25 && !map.isWalkable(p.x, p.z, 0.35); i++) { p.x += nx * 0.1; p.z += nz * 0.1; }
+}
+function crawlerLogic(e, dt, dist) {
+  const p = e.group.position, c = e.climb;
+  c.cooldown = Math.max(0, c.cooldown - dt);
+
+  if (c.state === 'leap') {
+    c.t += dt;
+    const k = Math.min(1, c.t / c.T);
+    p.x = c.x0 + (c.x1 - c.x0) * k;
+    p.z = c.z0 + (c.z1 - c.z0) * k;
+    p.y = c.y0 * (1 - k) + Math.sin(k * Math.PI) * c.apex;
+    crawlEuler.set(-0.5 + k * 0.9, Math.atan2(c.x1 - c.x0, c.z1 - c.z0), 0);
+    wallQ.setFromEuler(crawlEuler);
+    e.group.quaternion.slerp(wallQ, Math.min(1, dt * 14));
+    if (k >= 1) {
+      p.y = 0; c.state = 'ground'; c.h = 0; c.cooldown = 2.5;
+      noise(700, 0.15, 0.25);
+      camera.getWorldPosition(camWorld);
+      if (G.state === 'wave' && Math.hypot(camWorld.x - p.x, camWorld.z - p.z) < 1.3) { hurtPlayer(10); noise(300, 0.25, 0.35); }
+    }
+    return;
+  }
+
+  const face = map.wallFace(p.x, p.z);
+
+  if (c.state === 'wall') {
+    // Lost the wall (a doorway, a corner, a sealed blast door): drop off
+    const ahead = face && map.inSpace(p.x + face.nx * 1.2, p.z + face.nz * 1.2);
+    if (!face || face.d > 1.6 || !ahead) { dropOff(e, face); return; }
+    // Cling to the surface
+    const tx = face.px + face.nx * 0.22, tz = face.pz + face.nz * 0.22;
+    p.x += (tx - p.x) * Math.min(1, dt * 8);
+    p.z += (tz - p.z) * Math.min(1, dt * 8);
+    c.h = Math.min(c.climbH, c.h + dt * 2.2);
+    p.y = c.h + Math.sin(e.t * 9) * 0.03;
+    // Which way along the wall does its route to you go?
+    const ox = p.x + face.nx * 0.9, oz = p.z + face.nz * 0.9;
+    e.navT = (e.navT ?? 0) - dt;
+    if (e.navT <= 0 || !e.wp) { e.wp = map.nextWaypoint(ox, oz, camWorld.x, camWorld.z); e.navT = 0.4; }
+    const wx = e.wp.direct ? camWorld.x : e.wp.x, wz = e.wp.direct ? camWorld.z : e.wp.z;
+    const dl = Math.hypot(wx - ox, wz - oz) || 1;
+    const tanX = -face.nz, tanZ = face.nx;
+    const along = ((wx - ox) * tanX + (wz - oz) * tanZ) / dl;
+    // Close enough and in sight: pounce
+    const sees = c.h > 1 && map.lineClear(ox, oz, camWorld.x, camWorld.z);
+    if (dist < 5.5 && sees) { leap(e); return; }
+    if (Math.abs(along) < 0.3) { if (dist < 9 && sees) leap(e); else dropOff(e, face); return; } // route leaves this wall
+    const sgn = Math.sign(along);
+    p.x += tanX * sgn * e.speed * dt;
+    p.z += tanZ * sgn * e.speed * dt;
+    // Belly to the wall, head pointing along it (and up while still climbing)
+    const climbing = c.h < c.climbH - 0.05;
+    cUp.set(face.nx, 0, face.nz);
+    cFwd.set(tanX * sgn, climbing ? 1.2 : 0.1, tanZ * sgn).normalize();
+    cRight.crossVectors(cUp, cFwd).normalize();
+    cFwd.crossVectors(cRight, cUp).normalize();
+    crawlM.makeBasis(cRight, cUp, cFwd);
+    wallQ.setFromRotationMatrix(crawlM);
+    e.group.quaternion.slerp(wallQ, Math.min(1, dt * 10));
+    e.attacking = false;
+    return;
+  }
+
+  // On the ground (or falling back to it)
+  if (p.y > 0) {
+    c.vy -= GRAVITY * dt;
+    p.y = Math.max(0, p.y + c.vy * dt);
+    if (p.y === 0) { c.vy = 0; noise(900, 0.08, 0.12); }
+  }
+  e.group.rotation.x *= Math.max(0, 1 - dt * 10);
+  e.group.rotation.z *= Math.max(0, 1 - dt * 10);
+  if (dist <= e.spec.reach && p.y < 0.3) {
+    e.attacking = true;
+    if (G.state === 'wave') hurtPlayer(e.spec.dps * dt);
+    return;
+  }
+  e.attacking = false;
+  // Climbers scurry to a nearby wall while you're still far away, then go up it
+  let tx = camWorld.x, tz = camWorld.z;
+  const wantsWall = c.climber && c.cooldown <= 0 && dist > 7 && face && face.d < 3;
+  if (wantsWall) { tx = face.px + face.nx * 0.5; tz = face.pz + face.nz * 0.5; }
+  moveEnemy(e, tx, tz, dt);
+  if (c.climber && c.cooldown <= 0 && dist > 5 && face && face.d < 1.3 && p.y === 0) {
+    c.state = 'wall'; c.h = 0; e.navT = 0;
+    tone(1400, 0.12, 0.04, 'sawtooth', 2200); // skittering
+  }
+}
+function dropOff(e, face) {
+  const c = e.climb, p = e.group.position;
+  c.state = 'ground'; c.vy = 0; c.cooldown = 2 + Math.random() * 2; e.navT = 0;
+  if (face) toWalkable(p, face.nx, face.nz);
+}
+function leap(e) {
+  const c = e.climb, p = e.group.position;
+  camera.getWorldPosition(camWorld);
+  const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
+  let x1 = camWorld.x - (dx / d) * 0.6, z1 = camWorld.z - (dz / d) * 0.6;
+  if (!map.canStand(x1, z1, 0.3)) { x1 = camWorld.x; z1 = camWorld.z; }
+  Object.assign(c, { state: 'leap', t: 0, T: THREE.MathUtils.clamp(d / 8, 0.35, 0.95), x0: p.x, z0: p.z, y0: p.y, x1, z1, apex: 0.6 + d * 0.08 });
+  tone(600, 0.35, 0.09, 'sawtooth', 1600); // shriek
+}
+
 // ---- Scavengers: steal loose scrap and run for a gate ----
 function thiefLogic(e, dt) {
   const p = e.group.position;
@@ -1399,7 +1510,8 @@ function updateEnemies(dt) {
     const p = e.group.position;
     const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
     const dist = Math.hypot(dx, dz);
-    if (!(e.spec.thief && thiefLogic(e, dt))) {
+    if (e.climb) crawlerLogic(e, dt, dist);
+    else if (!(e.spec.thief && thiefLogic(e, dt))) {
       e.group.rotation.y = Math.atan2(dx, dz);
       const r = e.spec.ranged;
       const sees = !r || map.lineClear(p.x, p.z, camWorld.x, camWorld.z);
@@ -1417,14 +1529,16 @@ function updateEnemies(dt) {
     }
     if (e.spec.boss) bossLogic(e, dt);
     // keep them from stacking on top of each other (without shoving them into walls)
-    const sx = p.x, sz = p.z;
-    for (const o of G.enemies) {
-      if (o === e) continue;
-      sepVec.subVectors(p, o.group.position); sepVec.y = 0;
-      const d = sepVec.length();
-      if (d > 0.001 && d < 0.8) p.addScaledVector(sepVec, ((0.8 - d) / d) * 0.5 * dt * 4);
+    if (!e.climb || (e.climb.state === 'ground' && p.y === 0)) {
+      const sx = p.x, sz = p.z;
+      for (const o of G.enemies) {
+        if (o === e || (o.climb && o.climb.state !== 'ground')) continue;
+        sepVec.subVectors(p, o.group.position); sepVec.y = 0;
+        const d = sepVec.length();
+        if (d > 0.001 && d < 0.8) p.addScaledVector(sepVec, ((0.8 - d) / d) * 0.5 * dt * 4);
+      }
+      map.resolve(p, e.spec.boss ? 0.8 : 0.35, sx, sz);
     }
-    map.resolve(p, e.spec.boss ? 0.8 : 0.35, sx, sz);
     // animation
     const stride = Math.sin(e.t * e.speed * 5);
     if (e.parts.legs) e.parts.legs.forEach((l, i) => { l.rotation.x = stride * 0.5 * (i % 2 ? 1 : -1); });
@@ -2336,7 +2450,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
