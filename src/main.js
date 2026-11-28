@@ -1042,7 +1042,7 @@ function fire(origin, dir, hand) {
   ledger.observe('shot');
   // Enemies and their projectiles can both be shot
   const targets = [];
-  for (const e of G.enemies) targets.push(...e.hitboxes);
+  for (const e of G.enemies) if (e !== G.faceHugger) targets.push(...e.hitboxes);
   for (const pr of G.projectiles) targets.push(pr.mesh);
   const spread = w.spread * (G.twoHanded ? 0.5 : 1) + G.bloom;
   let hitAny = false;
@@ -1220,6 +1220,9 @@ function damageEnemy(e, amount, weak) {
     if (G.weapon === G.boss?.resist) amount *= 0.4; // built to resist your favourite
     if (weak) { amount *= 3; e.coreFlash = 0.1; tone(1200, 0.06, 0.1); }
   }
+  if (e.ai?.mode === 'stunned') amount *= 2;                 // a stunned brute is wide open
+  if (e.type === 'husk' && e.ai?.mode !== 'swing') e.stagger = 0.25;
+  if (e.type === 'drone') e.wobble = 0.4;
   e.hp -= amount;
   e.flash = 0.08;
   if (e.bar) drawBossBar(e);
@@ -1237,7 +1240,7 @@ function killEnemy(e) {
   if (distance > 8) G.waveStats.longKills++;
   if (G.killTimes.length >= 2) G.waveStats.multiKills++;
   dropCarried(e);
-  scene.remove(e.group);
+  e.group.removeFromParent();
   G.enemies.splice(G.enemies.indexOf(e), 1);
   spawnGibs(e.group.position, e.spec.boss ? 30 : e.type === 'brute' ? 14 : 7);
   noise(500, 0.25, 0.3);
@@ -1322,6 +1325,29 @@ function crawlerLogic(e, dt, dist) {
   const p = e.group.position, c = e.climb;
   c.cooldown = Math.max(0, c.cooldown - dt);
 
+  if (c.state === 'face') { faceLogic(e, dt); return; }
+  if (c.state === 'thrown') {
+    const px = p.x, pz = p.z;
+    c.vy -= GRAVITY * dt;
+    p.x += c.vx * dt; p.y += c.vy * dt; p.z += c.vz * dt;
+    e.group.rotation.x += dt * 8;
+    if (!map.inSpace(p.x, p.z)) { p.x = px; p.z = pz; c.vx *= -0.4; c.vz *= -0.4; }
+    if (p.y <= 0) {
+      p.y = 0;
+      const tx = camWorld.x - p.x, tz = camWorld.z - p.z, td = Math.hypot(tx, tz) || 1;
+      toWalkable(p, tx / td, tz / td);
+      c.state = 'stunned'; c.t = 2.0;
+      e.group.rotation.set(0, e.group.rotation.y, 0);
+      noise(500, 0.2, 0.3);
+    }
+    return;
+  }
+  if (c.state === 'stunned') {
+    c.t -= dt;
+    e.group.rotation.z = Math.sin(e.t * 25) * 0.2; // flailing on its back
+    if (c.t <= 0) { c.state = 'ground'; c.cooldown = 3; e.group.rotation.z = 0; }
+    return;
+  }
   if (c.state === 'leap') {
     c.t += dt;
     const k = Math.min(1, c.t / c.T);
@@ -1335,7 +1361,10 @@ function crawlerLogic(e, dt, dist) {
       p.y = 0; c.state = 'ground'; c.h = 0; c.cooldown = 2.5;
       noise(700, 0.15, 0.25);
       camera.getWorldPosition(camWorld);
-      if (G.state === 'wave' && Math.hypot(camWorld.x - p.x, camWorld.z - p.z) < 1.3) { hurtPlayer(10); noise(300, 0.25, 0.35); }
+      if (G.state === 'wave' && Math.hypot(camWorld.x - p.x, camWorld.z - p.z) < 1.3) {
+        if (!G.faceHugger && Math.random() < 0.6) { latchFace(e); return; }
+        hurtPlayer(10); noise(300, 0.25, 0.35);
+      }
     }
     return;
   }
@@ -1419,6 +1448,195 @@ function leap(e) {
   tone(600, 0.35, 0.09, 'sawtooth', 1600); // shriek
 }
 
+
+// ---- Face grab: a pouncing crawler can latch onto your face. Grab it and pull to rip it off ----
+const _hv = new THREE.Vector3();
+function latchFace(e) {
+  const c = e.climb;
+  c.state = 'face'; c.t = 0; c.pulseT = 0;
+  G.faceHugger = e; G.facePulls = 0;
+  camera.add(e.group);
+  e.group.position.set(0, -0.03, -0.24);
+  e.group.rotation.set(-Math.PI / 2, 0, 0);
+  tone(500, 0.5, 0.12, 'sawtooth', 1800); noise(1500, 0.4, 0.3);
+  for (const h of hands) pulse(h, 1, 200);
+  ledger.say('face_grab');
+}
+function faceLogic(e, dt) {
+  const c = e.climb;
+  c.t += dt;
+  e.group.position.x = Math.sin(c.t * 23) * 0.006;
+  e.group.position.y = -0.03 + Math.cos(c.t * 19) * 0.006;
+  if (G.state === 'wave') hurtPlayer(6 * dt);
+  c.pulseT -= dt;
+  if (c.pulseT <= 0) { c.pulseT = 0.45; for (const h of hands) pulse(h, 0.6, 60); noise(600 + Math.random() * 400, 0.12, 0.12); }
+}
+function ripOffFace(hand) {
+  const e = G.faceHugger;
+  if (!e) return;
+  G.faceHugger = null;
+  for (const h of hands) h.faceGrab = false;
+  scene.attach(e.group);
+  const v = new THREE.Vector3();
+  if (hand) v.copy(hand.vel).multiplyScalar(1.3);
+  if (v.length() < 2) { camera.getWorldDirection(v); v.multiplyScalar(3); }
+  v.y = Math.max(v.y, 1.5);
+  Object.assign(e.climb, { state: 'thrown', vx: v.x, vy: v.y, vz: v.z });
+  tone(300, 0.3, 0.15, 'sawtooth', 120); noise(1200, 0.25, 0.3);
+  if (hand) pulse(hand, 1, 120);
+  ledger.say('face_free');
+}
+
+// ---- Husks: lurching shamble, a telegraphed lunge-and-swipe, stagger when shot ----
+function huskLogic(e, dt, dist) {
+  const p = e.group.position, st = e.ai ??= { mode: 'walk', t: 0 };
+  st.t -= dt;
+  e.armPose = undefined;
+  e.attacking = false;
+  if (e.stagger > 0) {
+    e.stagger -= dt;
+    const px = p.x, pz = p.z, yaw = e.group.rotation.y;
+    p.x -= Math.sin(yaw) * 1.2 * dt; p.z -= Math.cos(yaw) * 1.2 * dt;
+    map.resolve(p, 0.35, px, pz);
+    e.armPose = -0.3 + Math.sin(e.t * 20) * 0.5;
+    return;
+  }
+  const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
+  if (st.mode === 'walk') {
+    if (dist < 1.8 && G.state === 'wave') { st.mode = 'windup'; st.t = 0.55; tone(90, 0.5, 0.15, 'sawtooth', 60); return; }
+    const sp = e.speed;
+    e.speed = sp * (0.55 + 0.75 * Math.abs(Math.sin(e.t * 2.6))); // lurching gait
+    moveEnemy(e, camWorld.x, camWorld.z, dt);
+    e.speed = sp;
+    e.group.rotation.z = Math.sin(e.t * 2.6) * 0.12;
+  } else if (st.mode === 'windup') {
+    e.group.rotation.y = Math.atan2(dx, dz);
+    e.group.rotation.z = 0;
+    e.armPose = -2.6; // arms raised: your warning to step back
+    if (st.t <= 0) { st.mode = 'swing'; st.t = 0.22; st.hit = false; noise(600, 0.15, 0.2); }
+  } else if (st.mode === 'swing') {
+    const px = p.x, pz = p.z, d = Math.hypot(dx, dz) || 1;
+    p.x += (dx / d) * 3.0 * dt; p.z += (dz / d) * 3.0 * dt;
+    map.resolve(p, 0.35, px, pz);
+    e.armPose = -0.4;
+    if (!st.hit && dist < 1.25) {
+      st.hit = true;
+      if (G.state === 'wave') { hurtPlayer(15); noise(250, 0.25, 0.35); for (const h of hands) pulse(h, 1, 80); }
+    }
+    if (st.t <= 0) { st.mode = 'recover'; st.t = 0.7; }
+  } else {
+    e.armPose = -0.2;
+    if (st.t <= 0) st.mode = 'walk';
+  }
+}
+
+// ---- Brutes: roar, then charge in a straight line; slam into a wall and they're stunned ----
+function bruteLogic(e, dt, dist) {
+  const p = e.group.position, st = e.ai ??= { mode: 'walk', t: 0, cd: 3 };
+  st.t -= dt; st.cd -= dt;
+  e.armPose = undefined;
+  const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
+  if (st.mode === 'walk') {
+    if (dist <= e.spec.reach) { e.attacking = true; if (G.state === 'wave') hurtPlayer(e.spec.dps * dt); return; }
+    e.attacking = false;
+    if (st.cd <= 0 && dist > 4 && dist < 11 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z, 0.6)) {
+      st.mode = 'roar'; st.t = 0.9;
+      tone(55, 0.9, 0.35, 'sawtooth', 35); noise(200, 0.9, 0.25);
+      return;
+    }
+    moveEnemy(e, camWorld.x, camWorld.z, dt);
+  } else if (st.mode === 'roar') {
+    e.group.rotation.y = Math.atan2(dx, dz);
+    e.armPose = -2.8 + Math.sin(e.t * 30) * 0.1;
+    if (st.t <= 0) { const d = Math.hypot(dx, dz) || 1; st.mode = 'charge'; st.t = 2.2; st.dx = dx / d; st.dz = dz / d; }
+  } else if (st.mode === 'charge') {
+    const px = p.x, pz = p.z, step = e.speed * 3.4 * dt;
+    p.x += st.dx * step; p.z += st.dz * step;
+    map.resolve(p, 0.8, px, pz);
+    e.group.rotation.y = Math.atan2(st.dx, st.dz);
+    e.armPose = -1.2;
+    if (Math.random() < 0.3) noise(120, 0.08, 0.15); // pounding steps
+    if (dist < e.spec.reach + 0.3) {
+      if (G.state === 'wave') { hurtPlayer(25); noise(150, 0.4, 0.45); for (const h of hands) pulse(h, 1, 150); }
+      st.mode = 'recover'; st.t = 1.2;
+    } else if (Math.hypot(p.x - px, p.z - pz) < step * 0.3) {
+      st.mode = 'stunned'; st.t = 2.2; // slammed into a wall or cover
+      noise(300, 0.5, 0.4); tone(70, 0.4, 0.3, 'square', 40);
+    } else if (st.t <= 0) { st.mode = 'recover'; st.t = 0.8; }
+  } else if (st.mode === 'stunned') {
+    e.armPose = 0.3;
+    e.group.rotation.z = Math.sin(e.t * 8) * 0.15;
+    if (st.t <= 0) { st.mode = 'recover'; st.t = 0.4; e.group.rotation.z = 0; }
+  } else if (st.t <= 0) { st.mode = 'walk'; st.cd = 4 + Math.random() * 3; }
+}
+
+// ---- Drones: circle you at a distance, dive in, pull back ----
+function droneLogic(e, dt, dist) {
+  const p = e.group.position;
+  const st = e.ai ??= { ang: Math.atan2(p.x - camWorld.x, p.z - camWorld.z), dir: Math.random() < 0.5 ? 1 : -1, mode: 'orbit', t: 2 + Math.random() * 2, alt: 1.6 + Math.random() * 0.9 };
+  st.t -= dt;
+  e.attacking = false;
+  const sees = map.lineClear(p.x, p.z, camWorld.x, camWorld.z, 0.3);
+  const px = p.x, pz = p.z;
+  let ty = st.alt;
+  if (!sees || dist > 10) {
+    moveEnemy(e, camWorld.x, camWorld.z, dt);
+    st.ang = Math.atan2(p.x - camWorld.x, p.z - camWorld.z);
+  } else if (st.mode === 'orbit') {
+    st.ang += st.dir * (e.speed / 5.5) * dt;
+    const tx = camWorld.x + Math.sin(st.ang) * 5.5, tz = camWorld.z + Math.cos(st.ang) * 5.5;
+    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+    if (d > 0.05) { const k = Math.min(d, e.speed * 1.2 * dt) / d; p.x += dx * k; p.z += dz * k; }
+    map.resolve(p, 0.35, px, pz);
+    if (Math.hypot(p.x - px, p.z - pz) < 0.001 && d > 0.3) st.dir *= -1; // blocked: go round the other way
+    if (st.t <= 0) { st.mode = 'dive'; st.t = 1.6; tone(1800, 0.4, 0.06, 'square', 600); }
+  } else if (st.mode === 'dive') {
+    const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
+    p.x += (dx / d) * e.speed * 2.4 * dt; p.z += (dz / d) * e.speed * 2.4 * dt;
+    map.resolve(p, 0.35, px, pz);
+    ty = 1.45;
+    if (dist < 1.0) { if (G.state === 'wave') { hurtPlayer(12); noise(900, 0.2, 0.3); } st.mode = 'retreat'; st.t = 1.1; }
+    else if (st.t <= 0) { st.mode = 'retreat'; st.t = 0.6; }
+  } else {
+    const dx = p.x - camWorld.x, dz = p.z - camWorld.z, d = Math.hypot(dx, dz) || 1;
+    p.x += (dx / d) * e.speed * 1.6 * dt; p.z += (dz / d) * e.speed * 1.6 * dt;
+    map.resolve(p, 0.35, px, pz);
+    if (st.t <= 0) {
+      st.mode = 'orbit'; st.t = 2.5 + Math.random() * 2.5;
+      if (Math.random() < 0.5) st.dir *= -1;
+      st.ang = Math.atan2(p.x - camWorld.x, p.z - camWorld.z);
+    }
+  }
+  e.wobble = Math.max(0, (e.wobble ?? 0) - dt);
+  const wob = e.wobble > 0 ? Math.sin(e.t * 40) * 0.12 : 0;
+  p.y += (ty + Math.sin(e.t * 2) * 0.15 + wob - p.y) * Math.min(1, dt * 4);
+  e.group.rotation.y = Math.atan2(camWorld.x - p.x, camWorld.z - p.z);
+  e.group.rotation.z = wob * 2;
+}
+
+// ---- Spitters: keep their distance, back off if you rush them, strafe while spitting ----
+function spitterLogic(e, dt, dist) {
+  const p = e.group.position, r = e.spec.ranged;
+  const st = e.ai ??= { dir: Math.random() < 0.5 ? 1 : -1, t: 2 };
+  st.t -= dt;
+  const sees = map.lineClear(p.x, p.z, camWorld.x, camWorld.z);
+  const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
+  e.attacking = false;
+  if (dist <= e.spec.reach) { e.attacking = true; if (G.state === 'wave') hurtPlayer(e.spec.dps * dt); }
+  else if (!sees || dist > r.range * 0.9) moveEnemy(e, camWorld.x, camWorld.z, dt);
+  else {
+    const px = p.x, pz = p.z;
+    let mx, mz, sp;
+    if (dist < 4.5) { mx = -dx / d; mz = -dz / d; sp = 1.1; }           // too close: back off
+    else { mx = (-dz / d) * st.dir; mz = (dx / d) * st.dir; sp = 0.45; } // strafe sideways
+    p.x += mx * e.speed * sp * dt; p.z += mz * e.speed * sp * dt;
+    map.resolve(p, 0.35, px, pz);
+    if (st.t <= 0 || Math.hypot(p.x - px, p.z - pz) < e.speed * sp * dt * 0.3) { st.dir *= -1; st.t = 1.5 + Math.random() * 2; }
+  }
+  e.group.rotation.y = Math.atan2(dx, dz);
+  if (sees && dist < r.range && G.state === 'wave') rangedLogic(e, dt);
+}
+
 // ---- Scavengers: steal loose scrap and run for a gate ----
 function thiefLogic(e, dt) {
   const p = e.group.position;
@@ -1490,7 +1708,7 @@ function thiefEscape(e) {
   const s = e.carrying;
   e.carrying = null;
   if (s) { removeScrap(s); ledger.observe('stolen'); }
-  scene.remove(e.group);
+  e.group.removeFromParent();
   G.enemies.splice(G.enemies.indexOf(e), 1);
 }
 
@@ -1511,6 +1729,10 @@ function updateEnemies(dt) {
     const dx = camWorld.x - p.x, dz = camWorld.z - p.z;
     const dist = Math.hypot(dx, dz);
     if (e.climb) crawlerLogic(e, dt, dist);
+    else if (e.type === 'husk') huskLogic(e, dt, dist);
+    else if (e.type === 'brute') bruteLogic(e, dt, dist);
+    else if (e.type === 'drone') droneLogic(e, dt, dist);
+    else if (e.type === 'spitter') spitterLogic(e, dt, dist);
     else if (!(e.spec.thief && thiefLogic(e, dt))) {
       e.group.rotation.y = Math.atan2(dx, dz);
       const r = e.spec.ranged;
@@ -1542,9 +1764,9 @@ function updateEnemies(dt) {
     // animation
     const stride = Math.sin(e.t * e.speed * 5);
     if (e.parts.legs) e.parts.legs.forEach((l, i) => { l.rotation.x = stride * 0.5 * (i % 2 ? 1 : -1); });
-    if (e.parts.arms) e.parts.arms.forEach((a, i) => { a.rotation.x = e.attacking ? -1.4 + Math.sin(e.t * 12) * 0.4 : stride * 0.4 * (i % 2 ? -1 : 1); });
+    if (e.parts.arms) e.parts.arms.forEach((a, i) => { a.rotation.x = e.armPose ?? (e.attacking ? -1.4 + Math.sin(e.t * 12) * 0.4 : stride * 0.4 * (i % 2 ? -1 : 1)); });
     if (e.parts.halo) e.parts.halo.rotation.z += dt * 4;
-    if (e.spec.fly) p.y = e.spec.fly + Math.sin(e.t * 2) * 0.15;
+    if (e.spec.fly && !e.ai) p.y = e.spec.fly + Math.sin(e.t * 2) * 0.15;
     e.flash -= dt;
     e.body.emissive.setHex(e.flash > 0 ? 0xff3010 : (e.gold ? 0x3a2a00 : 0x000000));
   }
@@ -1921,14 +2143,14 @@ function showDeathScreen(remark) {
 }
 
 function restart() {
-  for (const e of [...G.enemies]) scene.remove(e.group);
+  for (const e of [...G.enemies]) e.group.removeFromParent();
   for (const s of [...G.scraps]) removeScrap(s);
   clearProjectiles();
   Object.assign(G, {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
-    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(),
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null,
   });
   deathPanel.visible = false;
   map.calm();
@@ -1981,7 +2203,7 @@ const hands = [0, 1].map((i) => {
   const hand = {
     ray, grip, model, laser, side: null, inputSource: null, held: null,
     hoverButton: null, triggerDown: false, history: [],
-    turnLatched: false, aWas: false, bWas: false, gunGrab: null, item: null,
+    turnLatched: false, aWas: false, bWas: false, gunGrab: null, item: null, faceGrab: false, vel: new THREE.Vector3(), lastPos: null,
   };
   grip.addEventListener('connected', (e) => {
     hand.inputSource = e.data;
@@ -2158,6 +2380,11 @@ function attachScrap(s, hand) {
 
 // You have to physically reach the scrap to pick it up
 function grab(hand) {
+  if (G.faceHugger && !hand.faceGrab) {
+    hand.grip.getWorldPosition(handWorld);
+    camera.getWorldPosition(camWorld);
+    if (handWorld.distanceTo(camWorld) < 0.45) { hand.faceGrab = true; pulse(hand, 0.8, 60); return; }
+  }
   if (hand.held || hand.item || hand.gunGrab) return;
   if (gunGrab(hand)) return;
   hand.grip.getWorldPosition(handWorld);
@@ -2176,6 +2403,7 @@ function grab(hand) {
 
 // Let go: drop it, throw it, or drop it straight into the hopper
 function release(hand) {
+  if (hand.faceGrab) { hand.faceGrab = false; return; }
   if (gunRelease(hand)) return;
   const s = hand.held;
   if (!s) return;
@@ -2263,6 +2491,14 @@ function snapTurn(angle) {
 function updateHand(hand, dt) {
   if (!hand.inputSource) return;
   trackHeld(hand, clock.elapsedTime);
+  // Hand speed (for flinging things), and ripping a crawler off your face
+  hand.grip.getWorldPosition(handWorld);
+  if (hand.lastPos && dt > 0) hand.vel.lerp(_hv.subVectors(handWorld, hand.lastPos).divideScalar(dt), 0.5);
+  (hand.lastPos ??= new THREE.Vector3()).copy(handWorld);
+  if (hand.faceGrab && G.faceHugger) {
+    camera.getWorldPosition(camWorld);
+    if (handWorld.distanceTo(camWorld) > 0.5) ripOffFace(hand);
+  }
   updatePointer(hand);
   const isGunHand = hand === rightHand();
   if (hand.triggerDown && isGunHand && WEAPONS[G.weapon].auto) shootFromHand(hand);
@@ -2339,6 +2575,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Enter') pressKey('ENT');
   else if (e.key === 'Backspace') pressKey('CLR');
   else if (e.key === 'r' || e.key === 'R') quickReload();
+  else if ((e.key === 'e' || e.key === 'E') && G.faceHugger && ++G.facePulls >= 4) ripOffFace(null); // desktop: tap E to pull it off
 });
 
 window.addEventListener('resize', () => {
@@ -2416,7 +2653,7 @@ renderer.setAnimationLoop(() => {
   for (const tr of tracers) if (tr.life > 0) { tr.life -= dt; if (tr.life <= 0) tr.line.visible = false; }
   for (const g of gates) { g.glow = Math.max(0, g.glow - dt); g.mat.color.setRGB(0.05 + g.glow * 0.9, 0.004 + g.glow * 0.15, 0.002); }
   G.damageFlash = Math.max(0, G.damageFlash - dt * 0.8);
-  vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0);
+  vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0) + (G.faceHugger ? 0.3 : 0);
   for (const b of buttons) {
     const hovered = hands.some(h => h.hoverButton === b);
     if (hovered !== b.hovered) { b.hovered = hovered; b.draw(); }
@@ -2450,7 +2687,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, latchFace, ripOffFace, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),

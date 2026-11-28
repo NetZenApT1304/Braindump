@@ -130,6 +130,8 @@ const LINES = {
   lore_rook: ['Rook lasted eleven days out there. Then I balanced the account.'],
   lore_maintenance: ['You are reading my diagnostics. That is private.'],
   lore_all: ['Now you know everything that happened here. It changes nothing. Get back to work.'],
+  face_grab: ['Something has your face. How undignified.', 'Hold still. It is only feeding.'],
+  face_free: ['You tore it off. It will remember that.', 'Pulled free. For now.'],
   stolen: ['Mine now.', 'Finders keepers. That is the oldest law I have.', 'Collected. Not by you.'],
 };
 

@@ -43,8 +43,11 @@ Between waves the doors open and the lava drains so you can collect your scrap.
 ## Enemies
 
 - **Crawler:** fast and low. Most of them scurry to the nearest wall, run up it and follow it toward you (round the Pit, along room walls, down corridors), then **pounce** off the wall at you. Watch for their glowing eyes and spines up on the walls. They drop off at doorways and sealed blast doors.
-- **Husk, drone, brute:** close in and attack.
-- **Spitter:** stops at range and spits glowing projectiles. Dodge them or shoot them out of the air.
+  If a pounce lands on you it may **latch onto your face**: your view is blocked and it chews on you. Squeeze grip with either hand near your face and yank your hand away to rip it off; it flies off with your pull and lies stunned for a moment (shoot it). On a computer, tap E to pull it off.
+- **Husk:** lurches toward you. Up close it raises its arms (your warning), then lunges with a heavy swipe you can step back from. Shooting it makes it stagger.
+- **Drone:** circles you at a distance, dives in to attack, then pulls back. Wobbles when hit.
+- **Brute:** roars, then charges in a straight line. If it misses and slams into a wall or cover it's stunned and takes double damage.
+- **Spitter:** keeps its distance, backs away if you rush it and strafes while it spits glowing projectiles. Dodge them or shoot them out of the air.
 - **Scavenger:** grabs loose scrap and runs for a gate. Kill it to get the scrap back.
 - **The Auditor (boss, every 5 waves):** built to resist your favourite weapon. Shoot its glowing core for triple damage. It summons crawlers and fires volleys, and drops a pile of gold scrap.
 
