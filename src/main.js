@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Ledger, EMOTIONS, INTERESTS } from './ledger.js';
 import * as art from './art.js';
 import { buildMap } from './map.js';
+import { buildEnemyModel } from './enemies.js';
 
 // =====================================================================
 // Settings
@@ -47,7 +48,7 @@ const ENEMY_TYPES = {
   brute:   { hp: 16, speed: 0.9,  dps: 28, value: 45, reach: 1.4 },
   spitter: { hp: 3,  speed: 1.4,  dps: 6,  value: 15, reach: 0.9, ranged: { range: 7, cooldown: 2.8, speed: 5, damage: 12, burst: 1, muzzle: 0.9 } },
   thief:   { hp: 2,  speed: 3.0,  dps: 4,  value: 10, reach: 0.9, thief: true },
-  boss:    { hp: 60, speed: 0.7,  dps: 35, value: 25, reach: 1.9, ranged: { range: 14, cooldown: 3.2, speed: 4.5, damage: 10, burst: 3, muzzle: 3.2 }, boss: true },
+  boss:    { hp: 60, speed: 0.7,  dps: 35, value: 25, reach: 1.9, ranged: { range: 14, cooldown: 3.2, speed: 4.5, damage: 10, burst: 3, muzzle: 1.68 }, boss: true },
 };
 
 // =====================================================================
@@ -1078,95 +1079,8 @@ function fire(origin, dir, hand) {
 const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2010 });
 const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
 
-function buildEnemy(type) {
-  const group = new THREE.Group();
-  const body = art.lit({ color: 0x2e2422, roughness: 0.5, metalness: 0.7, emissive: 0x000000 });
-  const parts = {};
-  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); group.add(m); return m; };
-  let hitbox;
-  if (type === 'crawler') {
-    add(new THREE.BoxGeometry(0.5, 0.18, 0.7), body, 0, 0.25, 0);
-    add(new THREE.SphereGeometry(0.07, 8, 6), eyeMat, -0.11, 0.3, 0.36);
-    add(new THREE.SphereGeometry(0.07, 8, 6), eyeMat, 0.11, 0.3, 0.36);
-    add(new THREE.SphereGeometry(0.045, 8, 6), eyeMat, 0, 0.33, 0.37);
-    add(new THREE.BoxGeometry(0.08, 0.03, 0.6), eyeMat, 0, 0.35, -0.02); // glowing spine so you can spot it on a wall
-    parts.legs = [];
-    for (const sx of [-1, 1]) for (const sz of [-0.25, 0, 0.25]) {
-      const leg = add(new THREE.BoxGeometry(0.35, 0.04, 0.04), body, sx * 0.35, 0.18, sz);
-      leg.rotation.z = sx * 0.6; parts.legs.push(leg);
-    }
-    hitbox = add(new THREE.BoxGeometry(0.8, 0.5, 0.9), hitboxMat, 0, 0.25, 0);
-  } else if (type === 'husk' || type === 'brute') {
-    add(new THREE.BoxGeometry(0.45, 0.7, 0.3), body, 0, 1.15, 0);
-    add(new THREE.BoxGeometry(0.3, 0.6, 0.22), body, 0, 0.55, 0);
-    const head = add(new THREE.SphereGeometry(0.17, 12, 8), body, 0, 1.65, 0.03);
-    head.scale.set(1, 1.2, 1);
-    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, -0.06, 1.68, 0.17);
-    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, 0.06, 1.68, 0.17);
-    parts.arms = [
-      add(new THREE.BoxGeometry(0.09, 0.7, 0.09), body, -0.3, 1.1, 0.1),
-      add(new THREE.BoxGeometry(0.09, 0.7, 0.09), body, 0.3, 1.1, 0.1),
-    ];
-    parts.legs = [
-      add(new THREE.BoxGeometry(0.11, 0.55, 0.11), body, -0.12, 0.27, 0),
-      add(new THREE.BoxGeometry(0.11, 0.55, 0.11), body, 0.12, 0.27, 0),
-    ];
-    hitbox = add(new THREE.BoxGeometry(0.7, 1.9, 0.5), hitboxMat, 0, 0.95, 0);
-    if (type === 'brute') {
-      group.scale.setScalar(1.6);
-      add(new THREE.ConeGeometry(0.06, 0.3, 6), eyeMat, -0.15, 1.85, 0);
-      add(new THREE.ConeGeometry(0.06, 0.3, 6), eyeMat, 0.15, 1.85, 0);
-    }
-  } else if (type === 'drone') {
-    add(new THREE.SphereGeometry(0.22, 14, 10), body, 0, 0, 0);
-    const halo = add(new THREE.TorusGeometry(0.34, 0.03, 6, 24), body, 0, 0, 0);
-    halo.rotation.x = Math.PI / 2;
-    parts.halo = halo;
-    add(new THREE.SphereGeometry(0.08, 10, 8), eyeMat, 0, 0, 0.2);
-    hitbox = add(new THREE.SphereGeometry(0.4, 8, 6), hitboxMat, 0, 0, 0);
-  } else if (type === 'spitter') {
-    // Squat thing with a glowing sac that swells before it spits
-    add(new THREE.BoxGeometry(0.5, 0.45, 0.6), body, 0, 0.55, 0);
-    parts.sacMat = new THREE.MeshBasicMaterial({ color: 0x8a3a08 });
-    parts.sac = add(new THREE.SphereGeometry(0.26, 14, 10), parts.sacMat, 0, 0.9, -0.12);
-    add(new THREE.SphereGeometry(0.04, 8, 6), eyeMat, -0.1, 0.7, 0.31);
-    add(new THREE.SphereGeometry(0.04, 8, 6), eyeMat, 0.1, 0.7, 0.31);
-    parts.legs = [];
-    for (const sx of [-1, 1]) for (const sz of [-0.2, 0.2]) parts.legs.push(add(new THREE.BoxGeometry(0.06, 0.4, 0.06), body, sx * 0.25, 0.2, sz));
-    hitbox = add(new THREE.BoxGeometry(0.7, 1.0, 0.8), hitboxMat, 0, 0.6, 0);
-  } else if (type === 'thief') {
-    // Skinny, fast scavenger with a basket for stolen scrap
-    add(new THREE.BoxGeometry(0.22, 0.12, 0.45), body, 0, 0.32, 0);
-    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, -0.05, 0.36, 0.23);
-    add(new THREE.SphereGeometry(0.035, 8, 6), eyeMat, 0.05, 0.36, 0.23);
-    const basket = add(new THREE.TorusGeometry(0.12, 0.015, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffb020 }), 0, 0.42, -0.05);
-    basket.rotation.x = Math.PI / 2;
-    parts.carry = new THREE.Object3D();
-    parts.carry.position.set(0, 0.47, -0.05);
-    group.add(parts.carry);
-    parts.legs = [];
-    for (const sx of [-1, 1]) for (const sz of [-0.15, 0.15]) {
-      const leg = add(new THREE.BoxGeometry(0.3, 0.025, 0.025), body, sx * 0.22, 0.24, sz);
-      leg.rotation.z = sx * 0.8; parts.legs.push(leg);
-    }
-    hitbox = add(new THREE.BoxGeometry(0.6, 0.5, 0.7), hitboxMat, 0, 0.3, 0);
-  } else if (type === 'boss') {
-    // THE AUDITOR: armoured hulk with a glowing weak core in its chest
-    add(new THREE.BoxGeometry(1.3, 1.5, 0.9), body, 0, 2.2, 0);
-    add(new THREE.BoxGeometry(0.9, 0.6, 0.7), body, 0, 1.25, 0);
-    add(new THREE.BoxGeometry(0.6, 0.45, 0.55), body, 0, 3.2, 0.1);
-    for (let i = 0; i < 5; i++) add(new THREE.SphereGeometry(0.05, 8, 6), eyeMat, -0.2 + i * 0.1, 3.25, 0.38);
-    parts.coreMat = new THREE.MeshBasicMaterial({ color: 0xffb020 });
-    parts.core = add(new THREE.SphereGeometry(0.2, 16, 12), parts.coreMat, 0, 2.2, 0.47);
-    parts.arms = [add(new THREE.BoxGeometry(0.3, 1.4, 0.3), body, -0.85, 2.0, 0.1), add(new THREE.BoxGeometry(0.3, 1.4, 0.3), body, 0.85, 2.0, 0.1)];
-    parts.legs = [add(new THREE.BoxGeometry(0.35, 1.0, 0.35), body, -0.35, 0.5, 0), add(new THREE.BoxGeometry(0.35, 1.0, 0.35), body, 0.35, 0.5, 0)];
-    hitbox = add(new THREE.BoxGeometry(1.6, 3.4, 1.0), hitboxMat, 0, 1.75, 0);
-    const weak = add(new THREE.SphereGeometry(0.28, 8, 6), hitboxMat, 0, 2.2, 0.5);
-    weak.userData.weak = true;
-    parts.extraHitboxes = [weak];
-  }
-  return { group, hitbox, hitboxes: [hitbox, ...(parts.extraHitboxes ?? [])], body, parts };
-}
+// Detailed rigged models live in enemies.js
+function buildEnemy(type) { return buildEnemyModel(type); }
 
 // Enemies pour in from gates in every zone, but not right on top of you
 function pickGate() {
@@ -1199,7 +1113,8 @@ function spawnEnemy(type, gold) {
   tone(700 + Math.random() * 300, 0.35, 0.05, 'sawtooth', 160); // screech
   if (spec.boss) {
     e.bar = art.makeScreen(1.6, 0.14, 256, 24);
-    e.bar.mesh.position.set(0, 4.0, 0);
+    e.bar.mesh.position.set(0, 4.0 / e.group.scale.y, 0); // the boss model is scaled up
+    e.bar.mesh.scale.setScalar(1 / e.group.scale.y);
     e.group.add(e.bar.mesh);
     drawBossBar(e);
     for (const g of gates) g.glow = 1;
@@ -1318,8 +1233,15 @@ function rangedLogic(e, dt) {
 const wallQ = new THREE.Quaternion(), crawlM = new THREE.Matrix4(), crawlEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const cUp = new THREE.Vector3(), cFwd = new THREE.Vector3(), cRight = new THREE.Vector3();
 // Step a crawler off the wall back into space where it can walk
-function toWalkable(p, nx, nz) {
-  for (let i = 0; i < 25 && !map.isWalkable(p.x, p.z, 0.35); i++) { p.x += nx * 0.1; p.z += nz * 0.1; }
+function toWalkable(p) {
+  if (map.isWalkable(p.x, p.z, 0.35)) return;
+  // search outward for the nearest open spot (never through a wall)
+  for (let r = 0.1; r <= 2.0; r += 0.1) {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+      if (map.isWalkable(x, z, 0.35) && map.lineClear(p.x, p.z, x, z, 0)) { p.x = x; p.z = z; return; }
+    }
+  }
 }
 function crawlerLogic(e, dt, dist) {
   const p = e.group.position, c = e.climb;
@@ -1376,11 +1298,15 @@ function crawlerLogic(e, dt, dist) {
     const ahead = face && map.inSpace(p.x + face.nx * 1.2, p.z + face.nz * 1.2);
     if (!face || face.d > 1.6 || !ahead) { dropOff(e, face); return; }
     // Cling to the surface
-    const tx = face.px + face.nx * 0.22, tz = face.pz + face.nz * 0.22;
+    const tx = face.px + face.nx * 0.03, tz = face.pz + face.nz * 0.03; // feet on the wall
     p.x += (tx - p.x) * Math.min(1, dt * 8);
     p.z += (tz - p.z) * Math.min(1, dt * 8);
-    c.h = Math.min(c.climbH, c.h + dt * 2.2);
-    p.y = c.h + Math.sin(e.t * 9) * 0.03;
+    // In a corridor it keeps going up onto the ceiling
+    const ceil = map.ceilingAt(p.x, p.z);
+    const top = ceil ? ceil - 0.25 : c.climbH;
+    c.h = Math.min(top, c.h + dt * 2.2);
+    p.y = c.h + Math.sin(e.t * 9) * 0.02;
+    if (ceil && c.h >= top - 0.01) { c.state = 'ceiling'; e.navT = 0; return; }
     // Which way along the wall does its route to you go?
     const ox = p.x + face.nx * 0.9, oz = p.z + face.nz * 0.9;
     e.navT = (e.navT ?? 0) - dt;
@@ -1397,7 +1323,7 @@ function crawlerLogic(e, dt, dist) {
     p.x += tanX * sgn * e.speed * dt;
     p.z += tanZ * sgn * e.speed * dt;
     // Belly to the wall, head pointing along it (and up while still climbing)
-    const climbing = c.h < c.climbH - 0.05;
+    const climbing = c.h < (ceil ? top : c.climbH) - 0.05;
     cUp.set(face.nx, 0, face.nz);
     cFwd.set(tanX * sgn, climbing ? 1.2 : 0.1, tanZ * sgn).normalize();
     cRight.crossVectors(cUp, cFwd).normalize();
@@ -1409,11 +1335,38 @@ function crawlerLogic(e, dt, dist) {
     return;
   }
 
+  if (c.state === 'ceiling') {
+    const ceil = map.ceilingAt(p.x, p.z);
+    if (!ceil) { dropOff(e, null); return; } // out of the corridor
+    p.y = ceil - 0.01;                        // feet on the ceiling, upside down
+    e.navT = (e.navT ?? 0) - dt;
+    if (e.navT <= 0 || !e.wp) { e.wp = map.nextWaypoint(p.x, p.z, camWorld.x, camWorld.z); e.navT = 0.4; }
+    const wx = e.wp.direct ? camWorld.x : e.wp.x, wz = e.wp.direct ? camWorld.z : e.wp.z;
+    const dx = wx - p.x, dz = wz - p.z, d = Math.hypot(dx, dz) || 1;
+    // Right above you and you're in sight: drop on you
+    if (dist < 4 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z)) { leap(e); return; }
+    const px = p.x, pz = p.z;
+    p.x += (dx / d) * e.speed * dt; p.z += (dz / d) * e.speed * dt;
+    if (!map.ceilingAt(p.x, p.z) || !map.inSpace(p.x, p.z)) { p.x = px; p.z = pz; dropOff(e, null); return; }
+    cUp.set(0, -1, 0);
+    cFwd.set(dx / d, 0, dz / d);
+    cRight.crossVectors(cUp, cFwd).normalize();
+    crawlM.makeBasis(cRight, cUp, cFwd);
+    wallQ.setFromRotationMatrix(crawlM);
+    e.group.quaternion.slerp(wallQ, Math.min(1, dt * 8));
+    e.attacking = false;
+    return;
+  }
+
   // On the ground (or falling back to it)
   if (p.y > 0) {
     c.vy -= GRAVITY * dt;
     p.y = Math.max(0, p.y + c.vy * dt);
-    if (p.y === 0) { c.vy = 0; noise(900, 0.08, 0.12); }
+    if (p.y === 0) {
+      c.vy = 0; noise(900, 0.08, 0.12);
+      const tx = camWorld.x - p.x, tz = camWorld.z - p.z, td = Math.hypot(tx, tz) || 1;
+      toWalkable(p, tx / td, tz / td); // landed against a wall: step out
+    }
   }
   e.group.rotation.x *= Math.max(0, 1 - dt * 10);
   e.group.rotation.z *= Math.max(0, 1 - dt * 10);
@@ -1816,11 +1769,11 @@ function updateEnemies(dt) {
       }
       map.resolve(p, e.spec.boss ? 0.8 : 0.35, sx, sz);
     }
-    // animation
-    const stride = Math.sin(e.t * e.speed * 5);
-    if (e.parts.legs) e.parts.legs.forEach((l, i) => { l.rotation.x = stride * 0.5 * (i % 2 ? 1 : -1); });
-    if (e.parts.arms) e.parts.arms.forEach((a, i) => { a.rotation.x = e.armPose ?? (e.attacking ? -1.4 + Math.sin(e.t * 12) * 0.4 : stride * 0.4 * (i % 2 ? -1 : 1)); });
-    if (e.parts.halo) e.parts.halo.rotation.z += dt * 4;
+    // animation: walk cycles, breathing, heads that track you (see enemies.js)
+    const moved = e.lastX === undefined ? 0 : Math.hypot(p.x - e.lastX, p.z - e.lastZ) / Math.max(dt, 1e-4);
+    e.moveSpeed = (e.moveSpeed ?? 0) + (Math.min(moved, 12) - (e.moveSpeed ?? 0)) * Math.min(1, dt * 8);
+    e.lastX = p.x; e.lastZ = p.z;
+    e.animate(e, dt, camWorld);
     if (e.spec.fly && !e.ai) p.y = e.spec.fly + Math.sin(e.t * 2) * 0.15;
     e.flash -= dt;
     e.body.emissive.setHex(e.flash > 0 ? 0xff3010 : (e.gold ? 0x3a2a00 : 0x000000));

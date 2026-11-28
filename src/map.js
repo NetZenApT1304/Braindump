@@ -16,7 +16,7 @@ import * as art from './art.js';
 import { buildStory } from './story.js';
 
 const HUB_R = 12;                // wall radius of the pit
-const HUB_WALK = 11.4;           // how far from the centre you can stand
+const HUB_WALK = 11.95;          // how far from the centre you can stand (walls at 12)
 const WALL_H = 12;
 const CORR_H = 3.6;
 
@@ -174,6 +174,7 @@ export function buildMap(scene) {
   for (const s of [-1, 1]) {
     put(box(1.0, WALL_H, 1.0), M.metal, s * 2.15, WALL_H / 2, -11.95, 0, 0, 0, true);
     put(box(1.0, WALL_H, 1.0), M.metal, 11.95, WALL_H / 2, s * 2.15, 0, 0, 0, true);
+    addCircle(s * 2.15, -11.95, 0.65); addCircle(11.95, s * 2.15, 0.65);
     put(box(0.3, CORR_H, 0.1), M.hazard, s * 1.7, CORR_H / 2, -11.4, 0, 0, 0);
     put(box(0.1, CORR_H, 0.3), M.hazard, 11.4, CORR_H / 2, s * 1.7, 0, 0, 0);
   }
@@ -184,6 +185,7 @@ export function buildMap(scene) {
     const a = (i / 12) * Math.PI * 2 + Math.PI / 12;
     if (GAPS.some(g => angDiff(a, g) < 0.35)) continue;
     put(box(0.9, WALL_H, 0.9), M.metal, Math.sin(a) * 11.6, WALL_H / 2, Math.cos(a) * 11.6, a, 0, 0, true);
+    addCircle(Math.sin(a) * 11.6, Math.cos(a) * 11.6, 0.6);
   }
   // Catwalk ring overhead, with railing posts
   put(new THREE.RingGeometry(10.3, 11.8, 48).rotateX(-Math.PI / 2), M.metal, 0, 4.6, 0);
@@ -560,8 +562,8 @@ export function buildMap(scene) {
   // Inside the playable space (ignores cover), with a margin r for the body's radius
   function isWalkable(x, z, r = 0.3) {
     let ok = Math.hypot(x, z) < HUB_WALK - r;
-    if (!ok) for (const k in ROOMS) if (inRect(ROOMS[k], x, z, r + 0.35)) { ok = true; break; }
-    if (!ok) for (const k in CORRIDORS) if (inRect(CORRIDORS[k], x, z, r + 0.25)) { ok = true; break; }
+    if (!ok) for (const k in ROOMS) if (inRect(ROOMS[k], x, z, r + 0.1)) { ok = true; break; }
+    if (!ok) for (const k in CORRIDORS) if (inRect(CORRIDORS[k], x, z, r + 0.05)) { ok = true; break; }
     return ok && !sealedAt(x, z, r);
   }
   function obstacleLocal(o, x, z) {
@@ -674,6 +676,16 @@ export function buildMap(scene) {
       if (!best || d < best.d) best = { d: Math.max(0, d), nx, nz, px: fx, pz: fz };
     }
     return best;
+  }
+
+  // Corridor ceilings crawlers can run along (interior of each corridor)
+  const CEILINGS = [
+    { x0: -1.4, x1: 1.4, z0: -22, z1: -11.85 }, { x0: 11.85, x1: 22, z0: -1.4, z1: 1.4 },
+    { x0: 10, x1: 30.1, z0: -31.9, z1: -29.1 }, { x0: 27.1, x1: 29.9, z0: -31.9, z1: -10 },
+  ];
+  function ceilingAt(x, z) {
+    for (const R of CEILINGS) if (x > R.x0 && x < R.x1 && z > R.z0 && z < R.z1) return CORR_H;
+    return null;
   }
 
   // How far a bullet travels before a wall, cover or the floor stops it (cheap ray march)
@@ -803,7 +815,7 @@ export function buildMap(scene) {
 
   return {
     gates, solids, doors, barriers, logs: story.logs,
-    isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle, wallFace, inSpace,
+    isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle, wallFace, inSpace, ceilingAt,
     nextWaypoint, hazardAt, reshape, calm, update, rayDistance,
     addCircle: (x, z, r) => addCircle(x, z, r, 1.5),
     get flooded() { return flooded; },
