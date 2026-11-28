@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Ledger, EMOTIONS, INTERESTS } from './ledger.js';
 import * as art from './art.js';
 import { buildMap } from './map.js';
@@ -70,6 +71,9 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
+// Quest 2 performance: render slightly below full resolution, maximum foveation
+renderer.xr.setFramebufferScaleFactor(0.85);
+renderer.xr.setFoveation(1);
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
@@ -87,9 +91,6 @@ scene.add(new THREE.HemisphereLight(0x7a2a1e, 0x0a0202, 0.55));
 const coreLight = new THREE.PointLight(0xff2a10, 40, 30, 1);
 coreLight.position.set(0, 7, -8);
 scene.add(coreLight);
-const deskLight = new THREE.PointLight(0xffa070, 4, 6, 1);
-deskLight.position.set(0, 2.6, -0.6);
-scene.add(deskLight);
 
 // =====================================================================
 // Sound: tiny synth, no audio files
@@ -144,7 +145,7 @@ function startDrone() {
 // =====================================================================
 // Arena
 // =====================================================================
-const darkMetal = new THREE.MeshStandardMaterial({ color: 0x241c1a, roughness: 0.6, metalness: 0.7 });
+const darkMetal = art.lit({ color: 0x241c1a, roughness: 0.6, metalness: 0.7 });
 // The pit, the foundry, the scrapyard and the corridors between them (see map.js)
 const map = buildMap(scene);
 const gates = map.gates;
@@ -167,7 +168,7 @@ for (let i = 0; i < 18; i++) {
 }
 
 // Rising embers
-const EMBERS = 260;
+const EMBERS = 150;
 const emberGeo = new THREE.BufferGeometry();
 const emberPos = new Float32Array(EMBERS * 3);
 for (let i = 0; i < EMBERS; i++) {
@@ -195,13 +196,11 @@ eye.add(iris);
 const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.28, 32), new THREE.MeshBasicMaterial({ color: 0x050000, fog: false }));
 pupil.position.z = 1.4;
 eye.add(pupil);
-for (let i = 0; i < 14; i++) {
+// Ring of spikes, merged into one mesh (one draw call instead of 14)
+eye.add(new THREE.Mesh(mergeGeometries(Array.from({ length: 14 }, (_, i) => {
   const a = (i / 14) * Math.PI * 2;
-  const spike = new THREE.Mesh(new THREE.ConeGeometry(0.15, 1.4, 6), darkMetal);
-  spike.position.set(Math.cos(a) * 2.0, Math.sin(a) * 2.0, -0.3);
-  spike.rotation.z = a - Math.PI / 2;
-  eye.add(spike);
-}
+  return new THREE.ConeGeometry(0.15, 1.4, 6).rotateZ(a - Math.PI / 2).translate(Math.cos(a) * 2.0, Math.sin(a) * 2.0, -0.3);
+})), darkMetal));
 const eyeTarget = new THREE.Object3D();
 eyeTarget.position.copy(eye.position);
 scene.add(eyeTarget);
@@ -275,7 +274,7 @@ function drawLedgerScreen() {
   ledgerScreen.refresh();
 }
 
-let screenTimer = 0;
+let screenTimer = 0, screenKey = '';
 function updateSpeech(dt) {
   if (speech.shown < speech.text.length) {
     const before = Math.floor(speech.shown);
@@ -293,7 +292,14 @@ function updateSpeech(dt) {
     voice(speech.text);
   }
   screenTimer -= dt;
-  if (screenTimer <= 0) { drawLedgerScreen(); screenTimer = 1 / 12; }
+  // Redraw (and re-upload) the big screen only when something on it changed
+  if (screenTimer <= 0) {
+    const m = ledger.mood, it = ledger.interests;
+    const key = `${Math.floor(speech.shown)}|${speech.text.length}|${ledger.dominant()}|` +
+      [m.anger, m.amusement, m.curiosity, m.boredom, ...Object.values(it)].map(v => Math.round(v * 50)).join(',');
+    if (key !== screenKey) { screenKey = key; drawLedgerScreen(); }
+    screenTimer = 1 / 10;
+  }
 }
 
 const tmpColor = new THREE.Color();
@@ -424,7 +430,7 @@ hopper.add(hopperGlow);
 // Sliding hatch: stays shut unless you bring scrap whose barcode is logged
 const HATCH_Y = 1.0;
 const hatch = { open: 0, doors: [] };
-const hatchMat = new THREE.MeshStandardMaterial({ color: 0x5a4a40, roughness: 0.5, metalness: 0.8 });
+const hatchMat = art.lit({ color: 0x5a4a40, roughness: 0.5, metalness: 0.8 });
 for (const side of [-1, 1]) {
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.025, 0.5), hatchMat);
   door.position.set(side * 0.125, HATCH_Y, 0);
@@ -536,11 +542,11 @@ function buy(item) {
 const gun = new THREE.Group();       // follows the right hand, or both hands when steadied
 const gunKick = new THREE.Group();   // visual recoil only
 gun.add(gunKick);
-const gunMat = new THREE.MeshStandardMaterial({ color: 0x6a625c, roughness: 0.35, metalness: 0.8 });
-const gunDark = new THREE.MeshStandardMaterial({ color: 0x2e2a28, roughness: 0.7, metalness: 0.35 });
-const gunWood = new THREE.MeshStandardMaterial({ color: 0x4a2a18, roughness: 0.8, metalness: 0.1 });
-const brassMat = new THREE.MeshStandardMaterial({ color: 0xc8a040, roughness: 0.35, metalness: 0.9 });
-const shellMat = new THREE.MeshStandardMaterial({ color: 0x9a1a10, roughness: 0.6, metalness: 0.2 });
+const gunMat = art.lit({ color: 0x6a625c, roughness: 0.35, metalness: 0.8 });
+const gunDark = art.lit({ color: 0x2e2a28, roughness: 0.7, metalness: 0.35 });
+const gunWood = art.lit({ color: 0x4a2a18, roughness: 0.8, metalness: 0.1 });
+const brassMat = art.lit({ color: 0xc8a040, roughness: 0.35, metalness: 0.9 });
+const shellMat = art.lit({ color: 0x9a1a10, roughness: 0.6, metalness: 0.2 });
 const sightMat = new THREE.MeshBasicMaterial({ color: 0xff4a1a });
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 function box(w, h, d, x, y, z, mat, parent) {
@@ -1020,7 +1026,6 @@ function fire(origin, dir, hand) {
   const targets = [];
   for (const e of G.enemies) targets.push(...e.hitboxes);
   for (const pr of G.projectiles) targets.push(pr.mesh);
-  targets.push(...map.solids); // walls and cover stop bullets
   const spread = w.spread * (G.twoHanded ? 0.5 : 1) + G.bloom;
   let hitAny = false;
   for (let i = 0; i < w.pellets; i++) {
@@ -1032,12 +1037,15 @@ function fire(origin, dir, hand) {
     raycaster.set(origin, shotDir);
     raycaster.far = 40;
     const hit = raycaster.intersectObjects(targets, false)[0];
-    if (hit) {
+    const wallDist = map.rayDistance(origin, shotDir, 40); // walls and cover stop bullets
+    if (hit && hit.distance < wallDist) {
       shotEnd.copy(hit.point);
       const ud = hit.object.userData;
       if (ud.projectile) { destroyProjectile(ud.projectile, true); hitAny = true; }
       else if (ud.enemy) { damageEnemy(ud.enemy, dmg, ud.weak); hitAny = true; }
-      else noise(5000 + Math.random() * 2000, 0.04, 0.08); // ricochet off a wall
+    } else if (wallDist < 40) {
+      shotEnd.copy(origin).addScaledVector(shotDir, wallDist);
+      noise(5000 + Math.random() * 2000, 0.04, 0.08); // ricochet
     } else {
       shotEnd.copy(origin).addScaledVector(shotDir, 30);
     }
@@ -1054,7 +1062,7 @@ const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
 
 function buildEnemy(type) {
   const group = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({ color: 0x2e2422, roughness: 0.5, metalness: 0.7, emissive: 0x000000 });
+  const body = art.lit({ color: 0x2e2422, roughness: 0.5, metalness: 0.7, emissive: 0x000000 });
   const parts = {};
   const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); group.add(m); return m; };
   let hitbox;
@@ -1441,7 +1449,7 @@ function updateGibs(dt) {
 // =====================================================================
 // Scrap
 // =====================================================================
-const scrapEdgeMat = new THREE.MeshStandardMaterial({ color: 0x4a4440, roughness: 0.6, metalness: 0.8 });
+const scrapEdgeMat = art.lit({ color: 0x4a4440, roughness: 0.6, metalness: 0.8 });
 const glowOrange = art.glowTexture('rgba(255,120,40,0.9)');
 const glowGold = art.glowTexture('rgba(255,210,60,0.95)');
 
@@ -1459,7 +1467,7 @@ function spawnScrap(pos, value, gold) {
   art.drawBarcode(canvas, code, { gold });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0.2 });
+  const face = art.lit({ map: tex, roughness: 0.7, metalness: 0.2 });
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.015), [scrapEdgeMat, scrapEdgeMat, scrapEdgeMat, scrapEdgeMat, face, face]);
   mesh.position.set(pos.x, 1.0 + Math.random() * 0.25, pos.z);
   mesh.rotation.y = Math.random() * Math.PI * 2;
@@ -1806,7 +1814,7 @@ const laserMat = new THREE.LineBasicMaterial({ color: 0xffcf6a });
 
 // Wrist display on the left hand
 const wrist = art.makeScreen(0.13, 0.07, 384, 207);
-let wristTimer = 0;
+let wristTimer = 0, wristKey = '';
 function drawWrist() {
   const g = wrist.ctx;
   g.fillStyle = '#0a0403'; g.fillRect(0, 0, 384, 207);
@@ -1864,8 +1872,8 @@ function rightHand() { return hands.find(h => h.side === 'right'); }
 // =====================================================================
 // Hands: gloved hands that follow your controllers and buttons
 // =====================================================================
-const gloveMat = new THREE.MeshStandardMaterial({ color: 0x3e322c, roughness: 0.8, metalness: 0.2 });
-const gloveArmor = new THREE.MeshStandardMaterial({ color: 0x4a403a, roughness: 0.4, metalness: 0.8 });
+const gloveMat = art.lit({ color: 0x3e322c, roughness: 0.8, metalness: 0.2 });
+const gloveArmor = art.lit({ color: 0x4a403a, roughness: 0.4, metalness: 0.8 });
 // Built in "hand space": fingers point -Z, back of the hand faces +Y, wrist at the origin.
 // The base model is a left hand (thumb on +X); the right hand is a mirror image.
 function buildHand(side) {
@@ -2290,7 +2298,11 @@ renderer.setAnimationLoop(() => {
   ep.needsUpdate = true;
 
   wristTimer -= dt; shopTimer -= dt;
-  if (wristTimer <= 0) { drawWrist(); drawTerminal(); wristTimer = 0.25; }
+  if (wristTimer <= 0) {
+    const key = `${Math.ceil(G.health)}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
+    if (key !== wristKey) { wristKey = key; drawWrist(); drawTerminal(); }
+    wristTimer = 0.25;
+  }
   if (shopTimer <= 0) { drawShop(); shopTimer = 1; }
 
   renderer.render(scene, camera);
@@ -2300,6 +2312,6 @@ renderer.setAnimationLoop(() => {
 window.game = {
   G, ledger, camera, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
-  leftHand, rightHandModel, map, player, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
+  leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
 };

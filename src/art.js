@@ -1,6 +1,13 @@
 // Procedural textures and in-world UI pieces (no image files needed).
 import * as THREE from 'three';
 
+// Lambert shading: much cheaper than physically based materials on a standalone headset.
+// Accepts the same options; roughness/metalness are simply ignored.
+export function lit(params = {}) {
+  const { roughness, metalness, ...rest } = params;
+  return new THREE.MeshLambertMaterial(rest);
+}
+
 export function canvasTexture(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;

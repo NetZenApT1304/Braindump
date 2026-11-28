@@ -97,16 +97,16 @@ export function buildMap(scene) {
   lavaTex.wrapS = lavaTex.wrapT = THREE.RepeatWrapping;
 
   const M = {
-    wall: new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9, metalness: 0.3 }),
-    fence: new THREE.MeshStandardMaterial({ map: fenceTex, roughness: 0.9, metalness: 0.4 }),
-    metal: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.55, metalness: 0.75 }),
-    rust: new THREE.MeshStandardMaterial({ color: 0x5a3420, roughness: 0.85, metalness: 0.4 }),
-    steel: new THREE.MeshStandardMaterial({ color: 0x5a524c, roughness: 0.4, metalness: 0.8 }),
-    hazard: new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.7, metalness: 0.3 }),
-    hubFloor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8, metalness: 0.5 }),
-    corrFloor: new THREE.MeshStandardMaterial({ map: corrFloorTex, roughness: 0.8, metalness: 0.5 }),
-    plate: new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.85, metalness: 0.4 }),
-    dirt: new THREE.MeshStandardMaterial({ map: rustTex, roughness: 0.95, metalness: 0.2 }),
+    wall: art.lit({ map: wallTex, roughness: 0.9, metalness: 0.3 }),
+    fence: art.lit({ map: fenceTex, roughness: 0.9, metalness: 0.4 }),
+    metal: art.lit({ color: 0x2a2220, roughness: 0.55, metalness: 0.75 }),
+    rust: art.lit({ color: 0x5a3420, roughness: 0.85, metalness: 0.4 }),
+    steel: art.lit({ color: 0x5a524c, roughness: 0.4, metalness: 0.8 }),
+    hazard: art.lit({ map: hazardTex, roughness: 0.7, metalness: 0.3 }),
+    hubFloor: art.lit({ map: floorTex, roughness: 0.8, metalness: 0.5 }),
+    corrFloor: art.lit({ map: corrFloorTex, roughness: 0.8, metalness: 0.5 }),
+    plate: art.lit({ map: plateTex, roughness: 0.85, metalness: 0.4 }),
+    dirt: art.lit({ map: rustTex, roughness: 0.95, metalness: 0.2 }),
     glow: new THREE.MeshBasicMaterial({ color: 0xff6a1a }),
     furnace: new THREE.MeshBasicMaterial({ color: 0xff4a10 }),
     warn: new THREE.MeshBasicMaterial({ color: 0x5a0a02 }),
@@ -114,8 +114,8 @@ export function buildMap(scene) {
     lava: new THREE.MeshBasicMaterial({ map: lavaTex }),
     molten: new THREE.MeshBasicMaterial({ color: 0xffb040 }),
     // Corridors are softly self-lit so they never go pitch black (no extra lights needed)
-    corrWall: new THREE.MeshStandardMaterial({ map: wallTex, emissive: 0xa8684a, emissiveMap: wallTex, roughness: 0.9, metalness: 0.3 }),
-    corrFloorLit: new THREE.MeshStandardMaterial({ map: corrFloorTex, emissive: 0x7a5434, emissiveMap: corrFloorTex, roughness: 0.8, metalness: 0.5 }),
+    corrWall: art.lit({ map: wallTex, emissive: 0xa8684a, emissiveMap: wallTex, roughness: 0.9, metalness: 0.3 }),
+    corrFloorLit: art.lit({ map: corrFloorTex, emissive: 0x7a5434, emissiveMap: corrFloorTex, roughness: 0.8, metalness: 0.5 }),
     ceilLight: new THREE.MeshBasicMaterial({ color: 0xffd6a0 }),
     gateOff: null,
   };
@@ -200,9 +200,8 @@ export function buildMap(scene) {
   for (let i = 0; i < 12; i++) {
     const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6.5, len = 3 + Math.random() * 5;
     const x = Math.sin(a) * r, z = Math.cos(a) * r;
-    for (let k = 0; k < len / 0.22; k++) {
-      put(new THREE.TorusGeometry(0.06, 0.014, 3, 6), M.steel, x, WALL_H + 2 - k * 0.22, z, (k % 2) * Math.PI / 2);
-    }
+    if (Math.abs(x) < 5 && z < -4) continue; // keep the Ledger's screen clear
+    put(cylY(0.025, len, 5), M.steel, x, WALL_H + 2 - len / 2, z); // chain (one rod: far cheaper than links)
     put(new THREE.TorusGeometry(0.1, 0.02, 4, 10, Math.PI * 1.4), M.steel, x, WALL_H + 2 - len - 0.1, z, 0, 0, Math.PI * 0.8);
   }
   // Fixed cover: crate stacks round the outside of the lava ring
@@ -244,9 +243,12 @@ export function buildMap(scene) {
     const g = new THREE.Group();
     g.position.set(x, -1.4, z);
     g.rotation.y = rot;
-    const slab = new THREE.Mesh(box(1.8, 1.3, 0.35), M.metal); slab.position.y = 0.65; g.add(slab);
+    // slab and ribs merged into one mesh, hazard-striped top as a second
+    const slab = new THREE.Mesh(mergeGeometries([
+      box(1.8, 1.3, 0.35).translate(0, 0.65, 0), box(0.1, 1.2, 0.4).translate(-0.7, 0.62, 0), box(0.1, 1.2, 0.4).translate(0.7, 0.62, 0),
+    ]), M.metal);
+    g.add(slab);
     const top = new THREE.Mesh(box(1.82, 0.12, 0.37), M.hazard); top.position.y = 1.3; g.add(top);
-    for (const s of [-1, 1]) { const rib = new THREE.Mesh(box(0.1, 1.2, 0.4), M.steel); rib.position.set(s * 0.7, 0.62, 0); g.add(rib); }
     scene.add(g);
     put(box(1.9, 0.02, 0.45), M.hazard, x, 0.012, z, rot); // floor slot outline
     const b = { group: g, level: 0, target: 0, x, z, rot, slab };
@@ -626,6 +628,16 @@ export function buildMap(scene) {
     }
     return false;
   }
+  // How far a bullet travels before a wall, cover or the floor stops it (cheap ray march)
+  const _rp = new THREE.Vector3();
+  function rayDistance(origin, dir, max) {
+    for (let d = 0.15; d < max; d += 0.15) {
+      _rp.copy(origin).addScaledVector(dir, d);
+      if (_rp.y < 0 || blocksPoint(_rp)) return d;
+    }
+    return max;
+  }
+
   // Pathfinding: the next point to head for on the way from A to B
   const wpNames = Object.keys(WAYPOINTS);
   function nextWaypoint(ax, az, bx, bz) {
@@ -743,7 +755,7 @@ export function buildMap(scene) {
   return {
     gates, solids, doors, barriers,
     isWalkable, canStand, resolve, pushOut, lineClear, blocksPoint, hitsObstacle,
-    nextWaypoint, hazardAt, reshape, calm, update,
+    nextWaypoint, hazardAt, reshape, calm, update, rayDistance,
     addCircle: (x, z, r) => addCircle(x, z, r, 1.5),
     get flooded() { return flooded; },
   };
