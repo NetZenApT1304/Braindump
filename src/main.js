@@ -614,6 +614,20 @@ function band(r, x, y, z, mat, parent, t = 0.003) {   // a band around something
   parent.add(m);
   return m;
 }
+// A pistol grip built upright, then raked back as one piece so its wraps and backstrap sit flush.
+// rake > 0 tilts the bottom toward the shooter, like a real grip.
+function gripPiece(parent, x, y, z, rake, w, h, d, ridges, strapMat) {
+  const gp = new THREE.Group();
+  gp.position.set(x, y, z);
+  gp.rotation.x = -rake;
+  parent.add(gp);
+  box(w, h, d, 0, 0, 0, gripMat, gp);
+  for (let i = 0; i < ridges; i++) box(w + 0.002, 0.005, d + 0.002, 0, h * 0.32 - i * (h * 0.64 / Math.max(1, ridges - 1)), 0, gunDark, gp);
+  if (strapMat) box(w * 0.75, h * 0.92, 0.005, 0, 0, d / 2 + 0.002, strapMat, gp);
+  box(w + 0.004, 0.008, d + 0.004, 0, -h / 2, 0, gunDark, gp);   // bottom cap
+  bake(gp);
+  return gp;
+}
 // Merge the plain meshes under a group into one mesh per material: lots of detail, few draw calls.
 function bake(group, skip = []) {
   const byMat = new Map();
@@ -663,14 +677,7 @@ function buildPistol() {
   box(0.004, 0.009, 0.004, 0, 0.022, -0.106, gunDark, g);                  // its ports
   box(0.004, 0.009, 0.004, 0, 0.022, -0.118, gunDark, g);
   // grip: wrapped, with a beavertail and a red backstrap
-  const grip = box(0.03, 0.105, 0.045, 0, -0.07, 0.065, gripMat, g);
-  grip.rotation.x = 0.22;
-  for (let i = 0; i < 5; i++) {
-    const w = box(0.032, 0.006, 0.047, 0, -0.035 - i * 0.017, 0.058 + i * 0.0037, gunDark, g);
-    w.rotation.x = 0.22;
-  }
-  const strap = box(0.022, 0.1, 0.006, 0, -0.068, 0.09, rustMat, g);
-  strap.rotation.x = 0.22;
+  const grip = gripPiece(g, 0, -0.07, 0.07, 0.22, 0.03, 0.105, 0.045, 5, rustMat);
   box(0.026, 0.008, 0.03, 0, 0.0, 0.085, gunDark, g);                      // beavertail
   box(0.006, 0.014, 0.008, 0, 0.012, 0.092, steelMat, g);                  // hammer
   box(0.006, 0.006, 0.042, 0, -0.046, 0.014, gunDark, g);                  // trigger guard
@@ -681,14 +688,14 @@ function buildPistol() {
   cyl(0.003, 0.004, 0.0155, -0.012, -0.02, steelMat, g);                   // pins
   cyl(0.003, 0.004, 0.0155, -0.012, 0.03, steelMat, g);
   const mag = new THREE.Group();
-  mag.position.set(0, -0.075, 0.07);
-  mag.rotation.x = 0.22;
+  mag.position.set(0, -0.075, 0.071);
+  mag.rotation.x = -0.22;
   g.add(mag);
   box(0.022, 0.1, 0.034, 0, 0, 0, gunDark, mag);
   box(0.023, 0.06, 0.002, 0, 0.005, 0.0175, steelMat, mag);                // witness strip
   box(0.012, 0.006, 0.02, 0, 0.051, -0.004, brassMat, mag);                // top round
   box(0.027, 0.01, 0.042, 0, -0.053, 0.001, rustMat, mag);                 // extended base pad
-  bake(slide); bake(mag); bake(g, [slide, mag, lamp]);
+  bake(slide); bake(mag); bake(g, [slide, mag, lamp, grip]);
   return {
     group: g, cycler: slide, cyclerBase: 0, travel: 0.035, mag, magwell: V3(0, -0.13, 0.085),
     grabs: [['cycle', V3(0, 0.012, 0.075), 0.13]], muzzle: -0.13, boreY: 0.012, ejectZ: 0.02,
@@ -728,9 +735,7 @@ function buildShotgun() {
   box(0.054, 0.01, 0.15, 0, -0.022, 0, gunWood, pump);                      // finger ridge
   for (let i = 0; i < 6; i++) box(0.053, 0.004, 0.008, 0, 0.004, -0.06 + i * 0.024, gunDark, pump); // grooves
   box(0.04, 0.012, 0.02, 0, 0.0, 0.08, gunDark, pump);                      // action bar collar
-  const grip = box(0.032, 0.1, 0.045, 0, -0.07, 0.19, gripMat, g);
-  grip.rotation.x = 0.35;
-  for (let i = 0; i < 4; i++) { const r = box(0.034, 0.005, 0.047, 0, -0.04 - i * 0.02, 0.18 + i * 0.007, gunDark, g); r.rotation.x = 0.35; }
+  const grip = gripPiece(g, 0, -0.07, 0.2, 0.35, 0.032, 0.1, 0.045, 4, null);
   box(0.006, 0.006, 0.05, 0, -0.045, 0.14, gunDark, g);                     // trigger guard
   box(0.006, 0.02, 0.006, 0, -0.035, 0.15, steelMat, g);                    // trigger
   box(0.008, 0.008, 0.012, 0, 0.034, 0.18, rustMat, g);                     // tang safety
@@ -743,7 +748,7 @@ function buildShotgun() {
   box(0.046, 0.09, 0.024, 0, -0.03, 0.475, gripMat, g);                     // recoil pad
   for (let i = 0; i < 4; i++) box(0.047, 0.004, 0.026, 0, -0.06 + i * 0.02, 0.475, gunDark, g);
   cyl(0.006, 0.012, 0.024, 0.0, 0.42, steelMat, g);                         // sling swivel
-  bake(pump); bake(g, [pump]);
+  bake(pump); bake(g, [pump, grip]);
   return {
     group: g, pump, pumpBase: -0.16, pumpTravel: 0.08, port: V3(0, -0.04, 0.1),
     grabs: [['pump', V3(0, -0.014, -0.16), 0.15]], muzzle: -0.52, boreY: 0.014, ejectZ: 0.1,
@@ -794,9 +799,7 @@ function buildRifle() {
   // angled foregrip under the handguard
   const fg = box(0.024, 0.02, 0.06, 0, -0.035, -0.22, gripMat, g);
   fg.rotation.x = -0.35;
-  const grip = box(0.03, 0.1, 0.04, 0, -0.07, 0.12, gripMat, g);
-  grip.rotation.x = 0.3;
-  for (let i = 0; i < 4; i++) { const r = box(0.032, 0.005, 0.042, 0, -0.04 - i * 0.02, 0.112 + i * 0.006, gunDark, g); r.rotation.x = 0.3; }
+  const grip = gripPiece(g, 0, -0.07, 0.13, 0.3, 0.03, 0.1, 0.04, 4, null);
   box(0.006, 0.006, 0.05, 0, -0.042, 0.075, gunDark, g);                    // trigger guard
   box(0.006, 0.02, 0.006, 0, -0.035, 0.085, steelMat, g);                   // trigger
   // adjustable stock on a buffer tube
@@ -806,7 +809,7 @@ function buildRifle() {
   box(0.034, 0.018, 0.1, 0, 0.026, 0.32, gripMat, g);                       // cheek weld
   box(0.044, 0.08, 0.02, 0, -0.015, 0.395, gripMat, g);                     // butt pad
   box(0.042, 0.004, 0.08, 0, -0.045, 0.31, rustMat, g);                     // adjustment lever
-  bake(g, [handle]);
+  bake(g, [handle, grip]);
   const mag = new THREE.Group();
   mag.position.set(0, -0.08, 0.0);
   mag.rotation.x = -0.15;
