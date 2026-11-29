@@ -812,15 +812,24 @@ function buildRifle() {
   bake(g, [handle, grip]);
   const mag = new THREE.Group();
   mag.position.set(0, -0.08, 0.0);
-  mag.rotation.x = -0.15;
+  mag.rotation.x = 0.08;                                                    // the bottom sweeps toward the muzzle
   g.add(mag);
-  box(0.028, 0.13, 0.055, 0, 0, 0, gunMat, mag);
-  for (let i = 0; i < 4; i++) box(0.03, 0.006, 0.05, 0, 0.04 - i * 0.028, 0, gunDark, mag); // ribs
-  box(0.032, 0.012, 0.06, 0, -0.068, 0.002, rustMat, mag);                  // base plate
+  // a curved "banana" magazine: straight top half, lower half bent forward
+  box(0.028, 0.07, 0.055, 0, 0.03, 0, gunMat, mag);
+  box(0.03, 0.006, 0.05, 0, 0.045, 0, gunDark, mag);                        // ribs
+  box(0.03, 0.006, 0.05, 0, 0.015, 0, gunDark, mag);
   box(0.012, 0.006, 0.028, 0, 0.068, -0.005, brassMat, mag);                // top round
-  bake(mag);
+  const lower = new THREE.Group();
+  lower.position.set(0, -0.005, 0);
+  lower.rotation.x = 0.22;
+  mag.add(lower);
+  box(0.028, 0.066, 0.055, 0, -0.031, 0, gunMat, lower);
+  box(0.03, 0.006, 0.05, 0, -0.015, 0, gunDark, lower);
+  box(0.03, 0.006, 0.05, 0, -0.045, 0, gunDark, lower);
+  box(0.032, 0.012, 0.06, 0, -0.068, 0.002, rustMat, lower);                // base plate
+  bake(lower); bake(mag, [lower]);
   return {
-    group: g, cycler: handle, cyclerBase: 0.16, travel: 0.05, mag, magwell: V3(0, -0.15, 0.0),
+    group: g, cycler: handle, cyclerBase: 0.16, travel: 0.05, mag, magwell: V3(0, -0.15, -0.02),
     grabs: [['cycle', V3(0, 0.036, 0.165), 0.11], ['handguard', V3(0, 0, -0.18), 0.14]],
     muzzle: -0.53, boreY: 0.004, ejectZ: 0.04,
   };
