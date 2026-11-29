@@ -739,15 +739,24 @@ function buildShotgun() {
   box(0.006, 0.006, 0.05, 0, -0.045, 0.14, gunDark, g);                     // trigger guard
   box(0.006, 0.02, 0.006, 0, -0.035, 0.15, steelMat, g);                    // trigger
   box(0.008, 0.008, 0.012, 0, 0.034, 0.18, rustMat, g);                     // tang safety
-  // stock: skeleton with a cheek riser and a thick recoil pad
-  box(0.04, 0.016, 0.26, 0, 0.0, 0.34, gunWood, g);
-  const lower = box(0.036, 0.016, 0.24, 0, -0.055, 0.345, gunWood, g);
-  lower.rotation.x = -0.12;
-  box(0.036, 0.075, 0.02, 0, -0.03, 0.43, gunWood, g);
-  box(0.042, 0.02, 0.1, 0, 0.016, 0.38, gripMat, g);                        // cheek riser
-  box(0.046, 0.09, 0.024, 0, -0.03, 0.475, gripMat, g);                     // recoil pad
-  for (let i = 0; i < 4; i++) box(0.047, 0.004, 0.026, 0, -0.06 + i * 0.02, 0.475, gunDark, g);
-  cyl(0.006, 0.012, 0.024, 0.0, 0.42, steelMat, g);                         // sling swivel
+  // stock: one solid piece of wood with a real side profile (narrow wrist, deeper at the shoulder)
+  const prof = new THREE.Shape();              // drawn side-on: x = along the gun (z), y = up
+  prof.moveTo(0.172, 0.028);                    // top, against the receiver
+  prof.lineTo(0.3, 0.022);                      // comb
+  prof.lineTo(0.462, 0.016);                    // heel
+  prof.lineTo(0.462, -0.09);                    // toe
+  prof.lineTo(0.3, -0.05);                      // belly
+  prof.lineTo(0.245, -0.034);                   // wrist, behind the grip
+  prof.lineTo(0.172, -0.03);
+  prof.closePath();
+  const stockGeo = new THREE.ExtrudeGeometry(prof, { depth: 0.036, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 1, curveSegments: 1 });
+  stockGeo.translate(0, 0, -0.018).rotateY(-Math.PI / 2);
+  const stock = new THREE.Mesh(stockGeo, gunWood);
+  g.add(stock);
+  box(0.03, 0.03, 0.012, 0, -0.001, 0.174, gunDark, g);                    // receiver end cap
+  box(0.046, 0.11, 0.022, 0, -0.037, 0.474, gripMat, g);                    // recoil pad
+  for (let i = 0; i < 5; i++) box(0.047, 0.004, 0.024, 0, -0.08 + i * 0.021, 0.474, gunDark, g);
+  cyl(0.004, 0.02, 0, -0.08, 0.42, steelMat, g).rotation.set(0, 0, Math.PI / 2); // sling swivel under the toe
   bake(pump); bake(g, [pump, grip]);
   return {
     group: g, pump, pumpBase: -0.16, pumpTravel: 0.08, port: V3(0, -0.04, 0.1),
