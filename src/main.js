@@ -795,7 +795,7 @@ function buildRifle() {
   dot.position.set(0, 0.062, 0.0712); g.add(dot);
   box(0.03, 0.025, 0.03, 0, 0.045, 0.14, gunDark, g);                       // rear sight
   const handle = box(0.034, 0.012, 0.02, 0, 0.036, 0.16, gunMat, g);       // charging handle
-  box(0.04, 0.008, 0.012, 0, 0.036, 0.168, rustMat, handle);               // its latch, so it reads as a handle
+  box(0.04, 0.008, 0.012, 0, 0, 0.008, rustMat, handle);                    // its latch, so it reads as a handle
   // angled foregrip under the handguard
   const fg = box(0.024, 0.02, 0.06, 0, -0.035, -0.22, gripMat, g);
   fg.rotation.x = -0.35;
