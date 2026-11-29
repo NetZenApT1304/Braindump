@@ -1339,8 +1339,9 @@ function crawlerLogic(e, dt, dist) {
     const along = ((wx - ox) * tanX + (wz - oz) * tanZ) / dl;
     // Close enough and in sight: pounce
     const sees = c.h > 1 && map.lineClear(ox, oz, camWorld.x, camWorld.z);
-    if (dist < 5.5 && sees) { leap(e); return; }
-    if (Math.abs(along) < 0.3) { if (dist < 9 && sees) leap(e); else dropOff(e, face); return; } // route leaves this wall
+    const keepClimbing = !!ceil && dist > 4; // in a corridor it heads for the ceiling unless you're right there
+    if (dist < 8 && sees && !keepClimbing) { leap(e); return; }
+    if (Math.abs(along) < 0.3 && !keepClimbing) { if (dist < 12 && sees) leap(e); else dropOff(e, face); return; } // route leaves this wall
     const sgn = Math.sign(along);
     p.x += tanX * sgn * e.speed * dt;
     p.z += tanZ * sgn * e.speed * dt;
@@ -1366,7 +1367,7 @@ function crawlerLogic(e, dt, dist) {
     const wx = e.wp.direct ? camWorld.x : e.wp.x, wz = e.wp.direct ? camWorld.z : e.wp.z;
     const dx = wx - p.x, dz = wz - p.z, d = Math.hypot(dx, dz) || 1;
     // Right above you and you're in sight: drop on you
-    if (dist < 4 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z)) { leap(e); return; }
+    if (dist < 6 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z)) { leap(e); return; }
     const px = p.x, pz = p.z;
     p.x += (dx / d) * e.speed * dt; p.z += (dz / d) * e.speed * dt;
     if (!map.ceilingAt(p.x, p.z) || !map.inSpace(p.x, p.z)) { p.x = px; p.z = pz; dropOff(e, null); return; }
@@ -1398,6 +1399,8 @@ function crawlerLogic(e, dt, dist) {
     return;
   }
   e.attacking = false;
+  // In range and in sight on open ground: leap at you
+  if (c.cooldown <= 0 && p.y === 0 && dist > 2.5 && dist < 7 && map.lineClear(p.x, p.z, camWorld.x, camWorld.z)) { leap(e); return; }
   // Climbers scurry to a nearby wall while you're still far away, then go up it
   let tx = camWorld.x, tz = camWorld.z;
   const wantsWall = c.climber && c.cooldown <= 0 && dist > 7 && face && face.d < 3;
@@ -1418,7 +1421,7 @@ function leap(e) {
   const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
   let x1 = camWorld.x - (dx / d) * 0.6, z1 = camWorld.z - (dz / d) * 0.6;
   if (!map.canStand(x1, z1, 0.3)) { x1 = camWorld.x; z1 = camWorld.z; }
-  Object.assign(c, { state: 'leap', t: 0, T: THREE.MathUtils.clamp(d / 8, 0.35, 0.95), x0: p.x, z0: p.z, y0: p.y, x1, z1, apex: 0.6 + d * 0.08 });
+  Object.assign(c, { state: 'leap', t: 0, T: THREE.MathUtils.clamp(d / 9, 0.35, 1.25), x0: p.x, z0: p.z, y0: p.y, x1, z1, apex: 0.5 + d * 0.1 });
   tone(600, 0.35, 0.09, 'sawtooth', 1600); // shriek
 }
 
