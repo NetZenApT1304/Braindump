@@ -34,6 +34,8 @@ const UPGRADES = {
 };
 function magSize(w) { return Math.round(WEAPONS[w].mag * (1 + 0.5 * G.upgrades.mag)); }
 // Each gun's real state: rounds in the magazine (null = no magazine), what's in the chamber, shells in the tube
+// Health comes back on its own after a few seconds without being hurt
+const REGEN_DELAY = 6, REGEN_RATE = 3;
 const freshGuns = () => ({
   pistol: { mag: 10, chamber: 'live', tube: 0, locked: false },
   shotgun: { mag: null, chamber: 'live', tube: 5, locked: false, pump: 0, pumpBack: false },
@@ -60,7 +62,7 @@ const G = {
   wave: 0, credits: 0, health: 100, maxHealth: 100,
   owned: { pistol: true, shotgun: false, rifle: false }, weapon: 'pistol',
   enemies: [], scraps: [], spawnQueue: [], spawnTimer: 0, speedMul: 1, waveTime: 0,
-  entry: '', killTimes: [], damageFlash: 0, idleTime: 0, holstered: false, bag: [],
+  entry: '', killTimes: [], damageFlash: 0, idleTime: 0, holstered: false, bag: [], lastHurtT: -99, regenFlash: 0,
   guns: freshGuns(), kick: 0, bloom: 0, cycleAnim: 0, twoHanded: false, upgrades: { damage: 0, rate: 0, mag: 0 },
   projectiles: [], offer: null, dare: null, boss: null,
   waveStats: freshWaveStats(), stats: freshStats(),
@@ -595,80 +597,225 @@ function cyl(r, len, x, y, z, mat, parent) {
   return m;
 }
 
+const gripMat = art.lit({ color: 0x1c1a19, roughness: 0.95, metalness: 0.05 });   // rubberised grips
+const rustMat = art.lit({ color: 0x7a3418, roughness: 0.85, metalness: 0.3 });     // Works-red paint, worn
+const steelMat = art.lit({ color: 0x9a948c, roughness: 0.25, metalness: 0.95 });   // bright wear and bolts
+const glowMat = new THREE.MeshBasicMaterial({ color: 0xffb040 });                  // tritium / optic dots
+const lensMat = new THREE.MeshBasicMaterial({ color: 0x3a0a06 });
+function tube(r1, r2, len, x, y, z, mat, parent, seg = 12) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, seg).rotateX(Math.PI / 2), mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+function band(r, x, y, z, mat, parent, t = 0.003) {   // a band around something round
+  const m = new THREE.Mesh(new THREE.TorusGeometry(r, t, 5, 14), mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+// Merge the plain meshes under a group into one mesh per material: lots of detail, few draw calls.
+function bake(group, skip = []) {
+  const byMat = new Map();
+  for (const c of [...group.children]) {
+    if (!c.isMesh || skip.includes(c)) continue;
+    c.updateMatrix();
+    const geo = c.geometry.clone().applyMatrix4(c.matrix);
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    if (!byMat.has(c.material)) byMat.set(c.material, []);
+    byMat.get(c.material).push(g);
+    group.remove(c);
+  }
+  for (const [mat, geos] of byMat) group.add(new THREE.Mesh(mergeGeometries(geos), mat));
+}
+
 // Each model is laid out so its pistol grip sits where your hand is.
 // Interaction points are in the model's own coordinates.
+
+// Pistol: a heavy Works-issue sidearm. Ported slide, compensator, under-rail light, wrapped grip.
 function buildPistol() {
   const g = new THREE.Group();
   const slide = new THREE.Group();
   g.add(slide);
-  box(0.03, 0.032, 0.19, 0, 0.012, -0.005, gunMat, slide);
-  box(0.006, 0.008, 0.006, 0, 0.032, -0.09, sightMat, slide);              // front sight
-  box(0.024, 0.008, 0.006, 0, 0.032, 0.082, gunDark, slide);               // rear sight
-  for (let i = 0; i < 5; i++) box(0.032, 0.024, 0.003, 0, 0.012, 0.05 + i * 0.008, gunDark, slide); // grip serrations
-  box(0.028, 0.02, 0.15, 0, -0.012, 0.0, gunDark, g);                       // frame
-  const grip = box(0.03, 0.105, 0.045, 0, -0.07, 0.065, gunDark, g);
+  box(0.03, 0.03, 0.19, 0, 0.012, -0.005, gunMat, slide);                  // slide
+  box(0.022, 0.006, 0.17, 0, 0.03, -0.005, gunMat, slide);                 // top flat
+  for (let i = 0; i < 3; i++) box(0.032, 0.008, 0.016, 0, 0.022, -0.075 + i * 0.024, gunDark, slide); // lightening cuts
+  for (let i = 0; i < 6; i++) {                                             // rear and front serrations
+    box(0.032, 0.022, 0.0025, 0, 0.012, 0.048 + i * 0.007, gunDark, slide);
+    if (i < 3) box(0.032, 0.022, 0.0025, 0, 0.012, -0.03 + i * 0.007, gunDark, slide);
+  }
+  box(0.0035, 0.012, 0.03, 0.0155, 0.016, 0.02, gunDark, slide);           // ejection port
+  box(0.004, 0.009, 0.005, 0, 0.037, -0.09, gunDark, slide);               // front sight
+  box(0.0025, 0.0025, 0.002, 0, 0.04, -0.0925, glowMat, slide);
+  box(0.024, 0.009, 0.007, 0, 0.037, 0.082, gunDark, slide);               // rear sight
+  box(0.0025, 0.0025, 0.002, -0.007, 0.039, 0.0785, glowMat, slide);
+  box(0.0025, 0.0025, 0.002, 0.007, 0.039, 0.0785, glowMat, slide);
+  // frame
+  box(0.028, 0.02, 0.15, 0, -0.012, 0.0, gunDark, g);
+  box(0.024, 0.012, 0.07, 0, -0.026, -0.04, gunDark, g);                   // dust cover
+  for (let i = 0; i < 3; i++) box(0.026, 0.003, 0.008, 0, -0.033, -0.065 + i * 0.016, gunMat, g); // rail slots
+  box(0.022, 0.018, 0.04, 0, -0.04, -0.05, gripMat, g);                    // weapon light
+  tube(0.009, 0.009, 0.004, 0, -0.04, -0.071, steelMat, g, 10);
+  const lamp = tube(0.007, 0.007, 0.002, 0, -0.04, -0.0735, glowMat, g, 10);
+  tube(0.011, 0.011, 0.03, 0, 0.012, -0.112, gunDark, g, 8);               // compensator
+  box(0.004, 0.009, 0.004, 0, 0.022, -0.106, gunDark, g);                  // its ports
+  box(0.004, 0.009, 0.004, 0, 0.022, -0.118, gunDark, g);
+  // grip: wrapped, with a beavertail and a red backstrap
+  const grip = box(0.03, 0.105, 0.045, 0, -0.07, 0.065, gripMat, g);
   grip.rotation.x = 0.22;
-  box(0.006, 0.006, 0.04, 0, -0.045, 0.015, gunDark, g);                    // trigger guard
-  box(0.006, 0.02, 0.006, 0, -0.03, 0.03, gunMat, g);                       // trigger
-  cyl(0.006, 0.02, 0, 0.012, -0.105, gunDark, g);                           // muzzle
+  for (let i = 0; i < 5; i++) {
+    const w = box(0.032, 0.006, 0.047, 0, -0.035 - i * 0.017, 0.058 + i * 0.0037, gunDark, g);
+    w.rotation.x = 0.22;
+  }
+  const strap = box(0.022, 0.1, 0.006, 0, -0.068, 0.09, rustMat, g);
+  strap.rotation.x = 0.22;
+  box(0.026, 0.008, 0.03, 0, 0.0, 0.085, gunDark, g);                      // beavertail
+  box(0.006, 0.014, 0.008, 0, 0.012, 0.092, steelMat, g);                  // hammer
+  box(0.006, 0.006, 0.042, 0, -0.046, 0.014, gunDark, g);                  // trigger guard
+  box(0.006, 0.022, 0.006, 0, -0.035, -0.006, gunDark, g);
+  box(0.005, 0.02, 0.006, 0, -0.03, 0.028, steelMat, g);                   // trigger
+  box(0.004, 0.008, 0.012, 0.016, -0.004, 0.045, steelMat, g);             // slide stop
+  box(0.004, 0.006, 0.008, 0.016, -0.016, 0.062, rustMat, g);              // mag release
+  cyl(0.003, 0.004, 0.0155, -0.012, -0.02, steelMat, g);                   // pins
+  cyl(0.003, 0.004, 0.0155, -0.012, 0.03, steelMat, g);
   const mag = new THREE.Group();
   mag.position.set(0, -0.075, 0.07);
   mag.rotation.x = 0.22;
   g.add(mag);
   box(0.022, 0.1, 0.034, 0, 0, 0, gunDark, mag);
-  box(0.026, 0.008, 0.04, 0, -0.052, 0, gunMat, mag);                       // base plate
+  box(0.023, 0.06, 0.002, 0, 0.005, 0.0175, steelMat, mag);                // witness strip
+  box(0.012, 0.006, 0.02, 0, 0.051, -0.004, brassMat, mag);                // top round
+  box(0.027, 0.01, 0.042, 0, -0.053, 0.001, rustMat, mag);                 // extended base pad
+  bake(slide); bake(mag); bake(g, [slide, mag, lamp]);
   return {
     group: g, cycler: slide, cyclerBase: 0, travel: 0.035, mag, magwell: V3(0, -0.13, 0.085),
-    grabs: [['cycle', V3(0, 0.012, 0.075), 0.13]], muzzle: -0.115, boreY: 0.012, ejectZ: 0.02,
+    grabs: [['cycle', V3(0, 0.012, 0.075), 0.13]], muzzle: -0.13, boreY: 0.012, ejectZ: 0.02,
   };
 }
 
+// Shotgun: a riot pump with a vented heat shield, side-saddle shells and a wooden pump.
 function buildShotgun() {
   const g = new THREE.Group();
   g.position.z = -0.12;
   box(0.048, 0.06, 0.16, 0, 0, 0.1, gunMat, g);                             // receiver
+  box(0.044, 0.012, 0.15, 0, 0.034, 0.1, gunDark, g);                       // top rail
+  for (let i = 0; i < 6; i++) box(0.046, 0.004, 0.006, 0, 0.041, 0.035 + i * 0.024, gunMat, g);
   box(0.003, 0.025, 0.05, 0.025, 0.005, 0.1, gunDark, g);                   // ejection port
+  box(0.003, 0.03, 0.06, -0.025, -0.012, 0.1, rustMat, g);                  // red side plate
+  for (let i = 0; i < 4; i++) {                                             // side saddle with spare shells
+    box(0.006, 0.026, 0.016, -0.028, 0.004, 0.06 + i * 0.022, gunDark, g);
+    cyl(0.0085, 0.044, -0.034, 0.004, 0.06 + i * 0.022, shellMat, g).rotation.set(Math.PI / 2, 0, 0);
+    cyl(0.009, 0.008, -0.034, -0.018, 0.06 + i * 0.022, brassMat, g).rotation.set(Math.PI / 2, 0, 0);
+  }
   cyl(0.012, 0.52, 0, 0.014, -0.24, gunMat, g);                             // barrel
+  const shield = tube(0.019, 0.019, 0.28, 0, 0.02, -0.2, gunDark, g, 10);   // heat shield
+  shield.scale.set(1, 0.85, 1);
+  for (let i = 0; i < 7; i++) box(0.04, 0.008, 0.016, 0, 0.034, -0.32 + i * 0.04, gunMat, g); // vents
+  tube(0.016, 0.014, 0.04, 0, 0.014, -0.49, gunDark, g, 10);                // choke / breacher
+  for (let i = 0; i < 4; i++) box(0.004, 0.012, 0.008, (i % 2 ? 1 : -1) * 0.012, i < 2 ? 0.024 : 0.004, -0.505, gunDark, g);
   cyl(0.011, 0.4, 0, -0.014, -0.18, gunDark, g);                            // magazine tube
+  tube(0.013, 0.013, 0.025, 0, -0.014, -0.39, steelMat, g, 10);             // tube cap
+  band(0.016, 0, 0, -0.42, steelMat, g, 0.004).scale.set(1, 1.4, 1);        // barrel clamp
   box(0.006, 0.006, 0.006, 0, 0.03, -0.49, sightMat, g);                    // bead sight
+  box(0.012, 0.016, 0.01, 0, 0.042, -0.13, gunDark, g);                     // ghost-ring rear
+  band(0.006, 0, 0.056, -0.13, steelMat, g, 0.0018);
   const pump = new THREE.Group();
   pump.position.set(0, -0.014, -0.16);
   g.add(pump);
   box(0.05, 0.045, 0.15, 0, 0, 0, gunWood, pump);
-  for (let i = 0; i < 4; i++) box(0.052, 0.004, 0.01, 0, 0, -0.05 + i * 0.03, gunDark, pump); // grooves
-  const grip = box(0.032, 0.1, 0.045, 0, -0.07, 0.19, gunWood, g);
+  box(0.054, 0.01, 0.15, 0, -0.022, 0, gunWood, pump);                      // finger ridge
+  for (let i = 0; i < 6; i++) box(0.053, 0.004, 0.008, 0, 0.004, -0.06 + i * 0.024, gunDark, pump); // grooves
+  box(0.04, 0.012, 0.02, 0, 0.0, 0.08, gunDark, pump);                      // action bar collar
+  const grip = box(0.032, 0.1, 0.045, 0, -0.07, 0.19, gripMat, g);
   grip.rotation.x = 0.35;
-  box(0.006, 0.02, 0.006, 0, -0.035, 0.15, gunMat, g);                      // trigger
-  box(0.04, 0.07, 0.26, 0, -0.03, 0.34, gunWood, g);                        // stock
-  box(0.044, 0.08, 0.02, 0, -0.035, 0.475, gunDark, g);                     // butt pad
+  for (let i = 0; i < 4; i++) { const r = box(0.034, 0.005, 0.047, 0, -0.04 - i * 0.02, 0.18 + i * 0.007, gunDark, g); r.rotation.x = 0.35; }
+  box(0.006, 0.006, 0.05, 0, -0.045, 0.14, gunDark, g);                     // trigger guard
+  box(0.006, 0.02, 0.006, 0, -0.035, 0.15, steelMat, g);                    // trigger
+  box(0.008, 0.008, 0.012, 0, 0.034, 0.18, rustMat, g);                     // tang safety
+  // stock: skeleton with a cheek riser and a thick recoil pad
+  box(0.04, 0.016, 0.26, 0, 0.0, 0.34, gunWood, g);
+  const lower = box(0.036, 0.016, 0.24, 0, -0.055, 0.345, gunWood, g);
+  lower.rotation.x = -0.12;
+  box(0.036, 0.075, 0.02, 0, -0.03, 0.43, gunWood, g);
+  box(0.042, 0.02, 0.1, 0, 0.016, 0.38, gripMat, g);                        // cheek riser
+  box(0.046, 0.09, 0.024, 0, -0.03, 0.475, gripMat, g);                     // recoil pad
+  for (let i = 0; i < 4; i++) box(0.047, 0.004, 0.026, 0, -0.06 + i * 0.02, 0.475, gunDark, g);
+  cyl(0.006, 0.012, 0.024, 0.0, 0.42, steelMat, g);                         // sling swivel
+  bake(pump); bake(g, [pump]);
   return {
     group: g, pump, pumpBase: -0.16, pumpTravel: 0.08, port: V3(0, -0.04, 0.1),
-    grabs: [['pump', V3(0, -0.014, -0.16), 0.15]], muzzle: -0.5, boreY: 0.014, ejectZ: 0.1,
+    grabs: [['pump', V3(0, -0.014, -0.16), 0.15]], muzzle: -0.52, boreY: 0.014, ejectZ: 0.1,
   };
 }
 
+// Rifle: a battle carbine with a ribbed handguard, a red-dot optic, an angled foregrip and an adjustable stock.
 function buildRifle() {
   const g = new THREE.Group();
   g.position.z = -0.05;
-  box(0.045, 0.06, 0.22, 0, 0, 0.06, gunMat, g);                            // receiver
+  box(0.045, 0.034, 0.22, 0, 0.013, 0.06, gunMat, g);                       // upper receiver
+  box(0.042, 0.03, 0.15, 0, -0.018, 0.08, gunDark, g);                      // lower receiver
+  box(0.044, 0.024, 0.06, 0, -0.035, 0.0, gunDark, g);                      // magwell flare
   box(0.003, 0.02, 0.05, 0.023, 0.008, 0.04, gunDark, g);                   // ejection port
-  box(0.05, 0.05, 0.26, 0, 0.002, -0.18, gunDark, g);                       // handguard
-  for (let i = 0; i < 6; i++) box(0.052, 0.004, 0.02, 0, 0.027, -0.28 + i * 0.04, gunMat, g); // rail
+  box(0.004, 0.016, 0.03, 0.0235, 0.008, 0.075, steelMat, g);               // forward assist
+  box(0.004, 0.012, 0.016, -0.023, -0.014, 0.055, rustMat, g);              // bolt catch
+  box(0.006, 0.01, 0.016, -0.024, -0.012, 0.11, rustMat, g);                // selector
+  for (let i = 0; i < 9; i++) box(0.036, 0.006, 0.006, 0, 0.033, -0.02 + i * 0.022, gunDark, g); // top rail
+  // handguard: octagonal tube with cooling slots
+  const hg = tube(0.027, 0.027, 0.26, 0, 0.002, -0.18, gunDark, g, 8);
+  hg.rotation.z = Math.PI / 8;
+  for (let i = 0; i < 5; i++) {
+    box(0.058, 0.01, 0.026, 0, 0.002, -0.28 + i * 0.05, gunMat, g);          // side slots
+    box(0.008, 0.058, 0.026, 0, 0.002, -0.28 + i * 0.05, gunMat, g);         // top/bottom slots
+  }
+  for (let i = 0; i < 6; i++) box(0.036, 0.005, 0.016, 0, 0.031, -0.29 + i * 0.04, gunMat, g); // rail
   cyl(0.009, 0.18, 0, 0.004, -0.4, gunMat, g);                              // barrel
-  cyl(0.014, 0.05, 0, 0.004, -0.5, gunDark, g);                             // muzzle brake
-  box(0.012, 0.03, 0.012, 0, 0.045, -0.27, gunDark, g);                     // front sight post
+  band(0.011, 0, 0.004, -0.36, steelMat, g, 0.003);                         // gas block
+  box(0.02, 0.022, 0.02, 0, 0.012, -0.36, gunDark, g);
+  tube(0.014, 0.016, 0.05, 0, 0.004, -0.5, gunDark, g, 8);                  // muzzle brake
+  for (let i = 0; i < 3; i++) box(0.034, 0.006, 0.006, 0, 0.004, -0.515 + i * 0.013, gunMat, g);
+  box(0.012, 0.03, 0.012, 0, 0.045, -0.27, gunDark, g);                     // folding front sight
   box(0.004, 0.006, 0.004, 0, 0.062, -0.27, sightMat, g);
-  box(0.03, 0.025, 0.05, 0, 0.045, 0.12, gunDark, g);                       // rear sight
+  // red-dot optic on the receiver rail
+  box(0.03, 0.01, 0.05, 0, 0.041, 0.04, gunDark, g);                        // mount
+  const body = tube(0.017, 0.017, 0.06, 0, 0.062, 0.04, gunDark, g, 12);
+  band(0.017, 0, 0.062, 0.071, gunMat, g, 0.003);
+  band(0.017, 0, 0.062, 0.009, gunMat, g, 0.003);
+  box(0.012, 0.012, 0.016, 0.019, 0.062, 0.04, gunDark, g);                 // adjustment turret
+  box(0.012, 0.012, 0.012, 0, 0.081, 0.04, gunDark, g);
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.014, 14), lensMat);
+  lens.position.set(0, 0.062, 0.0705); g.add(lens);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 8), glowMat);
+  dot.position.set(0, 0.062, 0.0712); g.add(dot);
+  box(0.03, 0.025, 0.03, 0, 0.045, 0.14, gunDark, g);                       // rear sight
   const handle = box(0.034, 0.012, 0.02, 0, 0.036, 0.16, gunMat, g);       // charging handle
-  const grip = box(0.03, 0.1, 0.04, 0, -0.07, 0.12, gunDark, g);
+  box(0.04, 0.008, 0.012, 0, 0.036, 0.168, rustMat, handle);               // its latch, so it reads as a handle
+  // angled foregrip under the handguard
+  const fg = box(0.024, 0.02, 0.06, 0, -0.035, -0.22, gripMat, g);
+  fg.rotation.x = -0.35;
+  const grip = box(0.03, 0.1, 0.04, 0, -0.07, 0.12, gripMat, g);
   grip.rotation.x = 0.3;
-  box(0.006, 0.02, 0.006, 0, -0.035, 0.085, gunMat, g);                     // trigger
-  box(0.04, 0.07, 0.24, 0, -0.01, 0.3, gunDark, g);                         // stock
+  for (let i = 0; i < 4; i++) { const r = box(0.032, 0.005, 0.042, 0, -0.04 - i * 0.02, 0.112 + i * 0.006, gunDark, g); r.rotation.x = 0.3; }
+  box(0.006, 0.006, 0.05, 0, -0.042, 0.075, gunDark, g);                    // trigger guard
+  box(0.006, 0.02, 0.006, 0, -0.035, 0.085, steelMat, g);                   // trigger
+  // adjustable stock on a buffer tube
+  cyl(0.013, 0.16, 0, 0.0, 0.25, gunMat, g);
+  band(0.014, 0, 0, 0.18, steelMat, g, 0.004);
+  box(0.04, 0.06, 0.14, 0, -0.012, 0.32, gunDark, g);
+  box(0.034, 0.018, 0.1, 0, 0.026, 0.32, gripMat, g);                       // cheek weld
+  box(0.044, 0.08, 0.02, 0, -0.015, 0.395, gripMat, g);                     // butt pad
+  box(0.042, 0.004, 0.08, 0, -0.045, 0.31, rustMat, g);                     // adjustment lever
+  bake(g, [handle]);
   const mag = new THREE.Group();
   mag.position.set(0, -0.08, 0.0);
   mag.rotation.x = -0.15;
   g.add(mag);
   box(0.028, 0.13, 0.055, 0, 0, 0, gunMat, mag);
+  for (let i = 0; i < 4; i++) box(0.03, 0.006, 0.05, 0, 0.04 - i * 0.028, 0, gunDark, mag); // ribs
+  box(0.032, 0.012, 0.06, 0, -0.068, 0.002, rustMat, mag);                  // base plate
+  box(0.012, 0.006, 0.028, 0, 0.068, -0.005, brassMat, mag);                // top round
+  bake(mag);
   return {
     group: g, cycler: handle, cyclerBase: 0.16, travel: 0.05, mag, magwell: V3(0, -0.15, 0.0),
     grabs: [['cycle', V3(0, 0.036, 0.165), 0.11], ['handguard', V3(0, 0, -0.18), 0.14]],
@@ -2035,6 +2182,7 @@ function hurtPlayer(amount) {
   if (aiTarget) { damageRemote(aiTarget, amount); return; } // an enemy hurting another player
   if (G.state !== 'wave' || G.down) return;
   G.health -= amount;
+  G.lastHurtT = clock.elapsedTime;
   G.damageFlash = Math.min(0.5, G.damageFlash + amount * 0.04);
   hurtAccum += amount;
   if (hurtAccum > 5) {
@@ -2211,7 +2359,7 @@ function restart() {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
-    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false,
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false, lastHurtT: -99,
   });
   if (IS_HOST()) { for (const r of remotes.values()) Object.assign(r, remoteFresh()); net.send({ t: 'restart' }); }
   deathPanel.visible = false;
@@ -2239,7 +2387,7 @@ function drawWrist() {
   g.fillStyle = '#2a0f0b'; g.fillRect(16, 16, 352, 40);
   g.fillStyle = G.health > 35 ? '#ff6a2a' : '#ff1a0a'; g.fillRect(16, 16, 352 * Math.max(0, G.health) / G.maxHealth, 40);
   g.fillStyle = '#ffd8c0'; g.font = 'bold 30px monospace'; g.textBaseline = 'top';
-  g.fillText(`HP ${Math.ceil(Math.max(0, G.health))}`, 24, 22);
+  g.fillText(`HP ${Math.ceil(Math.max(0, G.health))}${G.regenFlash > 0 ? '  + REGEN' : ''}`, 24, 22);
   g.fillText(`${G.credits} CR`, 16, 76);
   g.fillText(`WAVE ${G.wave}`, 16, 120);
   g.fillStyle = '#9a6a5a'; g.font = '24px monospace';
@@ -2886,6 +3034,7 @@ function damageRemote(pid, amount) {
   const r = remotes.get(pid);
   if (!r || r.dead || G.state !== 'wave') return;
   r.health -= amount;
+  r.lastHurtT = clock.elapsedTime;
   r.hurt = (r.hurt ?? 0) + amount;
   if (r.hurt > 4) { net.sendTo(pid, { t: 'ouch', a: r.hurt }); r.hurt = 0; }
   if (r.health <= 0) { r.health = 0; r.dead = true; checkAllDown(); }
@@ -3068,7 +3217,7 @@ function applySnapshot(m) {
   // players
   const seenP = new Set();
   for (const [pid, pose, health, dead] of m.pl) {
-    if (pid === net.myId) { G.health = health; G.down = !!dead; continue; }
+    if (pid === net.myId) { if (health > G.health + 0.01) G.regenFlash = 0.5; G.health = health; G.down = !!dead; continue; }
     seenP.add(pid);
     let r = remotes.get(pid);
     if (!r) { r = {}; remotes.set(pid, r); }
@@ -3139,6 +3288,9 @@ function netTick(dt) {
       if (!r.head || r.dead) continue;
       const lava = map.hazardAt(r.head.x, r.head.z);
       if (lava) damageRemote(pid, lava * 0.05);
+    }
+    for (const r of remotes.values()) {   // guests' health comes back too
+      if (!r.dead && r.health < G.maxHealth && clock.elapsedTime - (r.lastHurtT ?? -99) > REGEN_DELAY) r.health = Math.min(G.maxHealth, r.health + REGEN_RATE * 0.05);
     }
     if (net.peers.length) net.send(snapshot());
     moodT -= 0.05;
@@ -3337,6 +3489,12 @@ renderer.setAnimationLoop(() => {
     lavaT -= dt;
     if (lavaT <= 0) { noise(900, 0.3, 0.2); lavaT = 0.3; }
   }
+  // Health regeneration after REGEN_DELAY seconds without damage (the host does it for guests)
+  if (!IS_CLIENT() && !G.down && G.state !== 'gameover' && G.health > 0 && G.health < G.maxHealth && t - G.lastHurtT > REGEN_DELAY) {
+    G.health = Math.min(G.maxHealth, G.health + REGEN_RATE * dt);
+    G.regenFlash = 0.5;
+  }
+  G.regenFlash = Math.max(0, G.regenFlash - dt);
   updateScraps(dt);
   updateGibs(dt);
   if (!IS_CLIENT()) ledger.update(dt, G.state === 'intermission');
@@ -3373,7 +3531,7 @@ renderer.setAnimationLoop(() => {
         tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120);
       }
     }
-    const key = `${Math.ceil(G.health)}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.holstered}|${G.bag.map(b => b.code + b.logged).join(',')}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
+    const key = `${Math.ceil(G.health)}|${G.regenFlash > 0}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.holstered}|${G.bag.map(b => b.code + b.logged).join(',')}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
     if (key !== wristKey) { wristKey = key; drawWrist(); drawTerminal(); }
     wristTimer = 0.25;
   }
