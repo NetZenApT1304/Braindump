@@ -2,7 +2,7 @@
 
 A VR wave shooter for Meta Quest 2, running in the headset's browser (WebXR + three.js).
 
-You are trapped in a machine-run pit. Enemies pour out of the walls in waves. Each one drops a piece of scrap with a barcode. Between waves you collect the scrap, type its code into the terminal, feed it to the hopper for credits, and spend the credits on weapons for the next wave.
+You are trapped in a machine-run pit. Enemies pour out of the walls in waves. Each one drops a piece of scrap with a barcode. Between waves you collect the scrap, drop it into the hopper's chute (a scanner reads the barcode on the way in) for credits, and spend the credits on weapons for the next wave.
 
 Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 
@@ -73,7 +73,7 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 | Press terminal or shop buttons | Point at the button and pull the trigger |
 | Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
 | Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
-| Sell scrap | Type its code on the keypad and press ENT, then drop or throw it into the hopper. The hatch only opens for scrap whose barcode you have entered; anything else bounces off |
+| Sell scrap | Bring it to the hopper and drop or throw it in. The hatch slides open as scrap comes near, and a scanner in the chute reads the barcode as it falls through. Typing a code on the keypad still works if you want to log a piece early |
 | Holster / draw your gun | Move your right hand to your right hip and squeeze grip. While holstered your right hand is free to grab and throw, and the trigger presses buttons |
 | Store scrap in your satchel | Hold scrap over your shoulder (behind your head) and let go. Holds 8 |
 | Take scrap out of your satchel | Reach over your shoulder and squeeze grip: the most recent piece comes out |
@@ -83,9 +83,9 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 
 The three guns: a heavy pistol with a ported slide, compensator, under-barrel light and glowing night sights; a riot pump shotgun with a vented heat shield, spare shells on a side saddle and a ghost-ring sight; and a battle rifle with a red-dot optic, ribbed handguard, angled foregrip and adjustable stock. Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
 
-Your stats (health, credits, wave, ammo as magazine + chamber, and every barcode in your satchel, green once logged) are on a watch on your left wrist. You can type a satchel barcode into the keypad without taking the scrap out. Scrap in the satchel is safe: it isn't lost when the next wave starts and scavengers can't steal it. On a computer: click scrap to bag it, F feeds logged scrap from the satchel to the hopper, H holsters. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low. Health regenerates: after 6 seconds without taking damage it climbs back about 3 HP per second, up to full, and the watch shows + REGEN while it does (in co-op too).
+Your stats (health, credits, wave, ammo as magazine + chamber, and every barcode in your satchel, green once logged) are on a watch on your left wrist. Scrap in the satchel is safe: it isn't lost when the next wave starts and scavengers can't steal it. On a computer: click scrap to send it into the chute, shift-click to bag it, F feeds everything in the satchel to the hopper, H holsters. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low. Health regenerates: after 6 seconds without taking damage it climbs back about 3 HP per second, up to full, and the watch shows + REGEN while it does (in co-op too).
 
-On a computer you can open the same page to check it: drag to look, click to shoot or press buttons, type codes on the keyboard, and click logged scrap to send it to the hopper.
+On a computer you can open the same page to check it: drag to look, click to shoot or press buttons, and click scrap to send it into the chute.
 
 ## Start menu and co-op
 

@@ -436,13 +436,18 @@ function submitCode() {
     return;
   }
   if (s.logged) { setTermMessage('ALREADY LOGGED', '#ffcf6a'); return; }
+  logScrap(s);
+  setTermMessage(`LOGGED ${code}: FEED HOPPER`, '#6aff8a');
+  tone(660, 0.08, 0.12); setTimeout(() => tone(990, 0.12, 0.12), 90);
+  ledger.observe('registered', { code });
+}
+// Mark a piece as logged (green label). The keypad does it, and so does the chute's scanner.
+function logScrap(s) {
+  if (s.logged) return;
   s.logged = true;
   art.drawBarcode(s.canvas, s.code, { gold: s.gold, logged: true });
   s.tex.needsUpdate = true;
-  setTermMessage(`LOGGED ${code}: FEED HOPPER`, '#6aff8a');
   if (G.state === 'wave') G.waveStats.logged++;
-  tone(660, 0.08, 0.12); setTimeout(() => tone(990, 0.12, 0.12), 90);
-  ledger.observe('registered', { code });
 }
 
 // ---- Hopper ----
@@ -459,7 +464,7 @@ const hopperGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
 const hopperGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.48).rotateX(-Math.PI / 2), hopperGlowMat);
 hopperGlow.position.y = 0.85;
 hopper.add(hopperGlow);
-// Sliding hatch: stays shut unless you bring scrap whose barcode is logged
+// Sliding hatch: opens when you bring scrap near; a scanner in the chute reads the barcode as it drops in
 const HATCH_Y = 1.0;
 const hatch = { open: 0, doors: [] };
 const hatchMat = art.lit({ color: 0x5a4a40, roughness: 0.5, metalness: 0.8 });
@@ -2076,8 +2081,12 @@ function removeScrap(s) {
 }
 
 function feedHopper(s) {
-  if (!s.logged || hatch.open < 0.3) { rejectScrap(s); return; }
+  if (hatch.open < 0.3) { rejectScrap(s); return; }
   {
+    if (!s.logged) {                                   // the chute scans it on the way in
+      logScrap(s);
+      tone(1500, 0.05, 0.08, 'square');
+    }
     const value = Math.round(s.value * ledger.payout());
     G.credits += value;
     G.stats.sold++;
@@ -2086,13 +2095,13 @@ function feedHopper(s) {
     s.mesh.position.set(HOPPER.x, 1.0, HOPPER.z);
     tone(880, 0.08, 0.12); setTimeout(() => tone(1320, 0.15, 0.12), 80);
     hopperGlowMat.color.setHex(0x6aff8a);
-    setTermMessage(`+${value} CR`, '#6aff8a');
+    setTermMessage(`SCANNED ${s.code}  +${value} CR`, '#6aff8a');
     ledger.observe('sold', { value });
     drawShop();
   }
 }
 
-// Unscanned scrap can't go in: it clanks off the closed hatch and slides off
+// Scrap that arrives before the hatch has opened clanks off and slides away
 function rejectScrap(s) {
   const p = s.mesh.position;
   p.y = Math.max(p.y, HATCH_Y + 0.04);
@@ -2102,14 +2111,6 @@ function rejectScrap(s) {
   s.flying = true;
   s.rest = 0;
   noise(2500, 0.08, 0.2); // clank
-  const now = clock.elapsedTime;
-  if (now - (s.rejectedAt ?? -9) < 2) return; // don't nag on every bounce
-  s.rejectedAt = now;
-  if (s.logged) return; // logged scrap just arrived before the hatch finished opening
-  tone(120, 0.4, 0.2, 'sawtooth', 60);
-  lampMat.color.setHex(0xffffff);
-  setTermMessage('ENTER ITS BARCODE FIRST', '#ff5a3a');
-  ledger.observe('rejected');
 }
 
 const handWorld = new THREE.Vector3();
@@ -2153,8 +2154,8 @@ function updateScraps(dt) {
 function updateHatch(dt) {
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
 
-  // Open the hatch when logged scrap comes near it, shut it otherwise
-  const wantOpen = G.scraps.some(sc => sc.logged && !sc.stored && sc.feeding <= 0 &&
+  // Open the hatch when scrap comes near it, shut it otherwise
+  const wantOpen = G.scraps.some(sc => !sc.stored && sc.feeding <= 0 &&
     Math.hypot(sc.mesh.getWorldPosition(handWorld).x - HOPPER.x, handWorld.z - HOPPER.z) < 2.5);
   const before = hatch.open;
   hatch.open = THREE.MathUtils.clamp(hatch.open + (wantOpen ? 5 : -3) * dt, 0, 1);
@@ -2171,9 +2172,9 @@ function flyScrap(s, dt) {
   s.mesh.rotation.x += s.spin.x * dt;
   s.mesh.rotation.y += s.spin.y * dt;
   s.mesh.rotation.z += s.spin.z * dt;
-  // Reaching the hatch: logged scrap drops through, anything else bounces off
+  // Reaching the hatch: scrap drops through (and gets scanned) once it's open
   if (Math.abs(p.x - HOPPER.x) < 0.27 && Math.abs(p.z - HOPPER.z) < 0.27 && p.y < HATCH_Y + 0.03 && p.y > HATCH_Y - 0.3) {
-    if (s.logged && hatch.open > 0.3) { s.flying = false; feedHopper(s); return; }
+    if (hatch.open > 0.3) { s.flying = false; feedHopper(s); return; }
     rejectScrap(s);
   }
   // Bounce off the hopper's outside walls instead of passing through them
@@ -2941,9 +2942,9 @@ window.addEventListener('pointerup', (e) => {
   if (!dragging) return;
   dragging = false;
   if (dragMoved > 6 || renderer.xr.isPresenting) return;
-  desktopClick(e.clientX, e.clientY);
+  desktopClick(e.clientX, e.clientY, e.shiftKey);
 });
-function desktopClick(cx, cy) {
+function desktopClick(cx, cy, shift = false) {
   mouse.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
   raycaster.far = 8;
@@ -2952,7 +2953,7 @@ function desktopClick(cx, cy) {
   if (hit?.object.userData.button) { pressButton(hit.object.userData.button, null); return; }
   if (hit?.object.userData.scrap) {
     const s = hit.object.userData.scrap;
-    if (s.logged) { if (IS_CLIENT()) net.send({ t: 'fly', id: s.id }); else s.desktopFly = true; return; }
+    if (!shift) { if (IS_CLIENT()) net.send({ t: 'fly', id: s.id }); else s.desktopFly = true; return; } // click: into the chute
     setTermMessage(storeScrap(s) ? `BAGGED ${s.code}` : 'SATCHEL FULL', '#ffcf6a');
     return;
   }
@@ -2968,9 +2969,9 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'h' || e.key === 'H') toggleHolster();
   else if ((e.key === 'f' || e.key === 'F') && IS_CLIENT()) net.send({ t: 'feedbag' });
   else if (e.key === 'f' || e.key === 'F') {
-    // feed every logged piece in the satchel to the hopper
+    // feed every piece in the satchel to the hopper
     camera.getWorldPosition(camWorld);
-    for (const sc of G.bag.filter(b => b.logged)) {
+    for (const sc of [...G.bag]) {
       G.bag = G.bag.filter(b => b !== sc);
       sc.stored = false; sc.mesh.position.copy(camWorld); scene.add(sc.mesh); sc.desktopFly = true;
     }
@@ -3137,9 +3138,9 @@ function hostMessage(pid, m) {
       sc.flying = speed > 0.4; sc.rest = 0;
       break;
     }
-    case 'fly': { const sc = scrapById(m.id); if (sc && sc.logged && !sc.heldBy) sc.desktopFly = true; break; }
+    case 'fly': { const sc = scrapById(m.id); if (sc && !sc.heldBy) sc.desktopFly = true; break; }
     case 'feedbag':
-      for (const sc of G.scraps.filter(x => x.stored && x.storedBy === pid && x.logged)) {
+      for (const sc of G.scraps.filter(x => x.stored && x.storedBy === pid)) {
         sc.stored = false; sc.storedBy = null; sc.mesh.position.set(HOPPER.x + 1.2, 1.3, HOPPER.z + 1.2); scene.add(sc.mesh); sc.desktopFly = true;
       }
       break;
@@ -3396,7 +3397,7 @@ const HELP = [
   'Reload: take a mag from your left hip, push it in.',
   'Walk: left stick. Turn: right stick.',
   'Grab scrap: reach it and squeeze grip.',
-  'Type its barcode on the keypad, then feed the hopper.',
+  'Drop or throw it in the chute: it scans itself.',
   'Satchel: let go of scrap over your shoulder.',
   'Holster: right hand to right hip, squeeze grip.',
   'Crawler on your face? Grab it and pull.',
