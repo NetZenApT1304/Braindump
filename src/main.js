@@ -653,19 +653,31 @@ function buildPistol() {
   const g = new THREE.Group();
   const slide = new THREE.Group();
   g.add(slide);
-  box(0.03, 0.03, 0.19, 0, 0.012, -0.005, gunMat, slide);                  // slide
-  box(0.022, 0.006, 0.17, 0, 0.03, -0.005, gunMat, slide);                 // top flat
-  for (let i = 0; i < 3; i++) box(0.032, 0.008, 0.016, 0, 0.022, -0.075 + i * 0.024, gunDark, slide); // lightening cuts
-  for (let i = 0; i < 6; i++) {                                             // rear and front serrations
-    box(0.032, 0.022, 0.0025, 0, 0.012, 0.048 + i * 0.007, gunDark, slide);
-    if (i < 3) box(0.032, 0.022, 0.0025, 0, 0.012, -0.03 + i * 0.007, gunDark, slide);
-  }
-  box(0.0035, 0.012, 0.03, 0.0155, 0.016, 0.02, gunDark, slide);           // ejection port
-  box(0.004, 0.009, 0.005, 0, 0.037, -0.09, gunDark, slide);               // front sight
-  box(0.0025, 0.0025, 0.002, 0, 0.04, -0.0925, glowMat, slide);
-  box(0.024, 0.009, 0.007, 0, 0.037, 0.082, gunDark, slide);               // rear sight
-  box(0.0025, 0.0025, 0.002, -0.007, 0.039, 0.0785, glowMat, slide);
-  box(0.0025, 0.0025, 0.002, 0.007, 0.039, 0.0785, glowMat, slide);
+  // slide: lower body, a bevelled top, and a window up front where the barrel shows through
+  const bevelTop = (z0, z1, mat = gunMat) => {    // a 3 cm wide top piece with chamfered edges, y 0.015 to 0.027
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.015, 0); sh.lineTo(0.015, 0); sh.lineTo(0.015, 0.007); sh.lineTo(0.01, 0.012); sh.lineTo(-0.01, 0.012); sh.lineTo(-0.015, 0.007); sh.closePath();
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: z1 - z0, bevelEnabled: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(0, 0.015, z0);
+    slide.add(m);
+    return m;
+  };
+  box(0.03, 0.018, 0.19, 0, 0.006, -0.005, gunMat, slide);                 // lower body
+  bevelTop(-0.035, 0.09);                                                   // rear top
+  bevelTop(-0.1, -0.085);                                                   // nose
+  box(0.003, 0.008, 0.05, 0.0135, 0.019, -0.06, gunMat, slide);            // window side walls
+  box(0.003, 0.008, 0.05, -0.0135, 0.019, -0.06, gunMat, slide);
+  cyl(0.0085, 0.05, 0, 0.016, -0.06, steelMat, slide);                      // barrel, seen through the window
+  for (let i = 0; i < 7; i++) box(0.0304, 0.016, 0.0022, 0, 0.007, 0.05 + i * 0.006, gunDark, slide); // rear grip grooves
+  for (let i = 0; i < 3; i++) box(0.0304, 0.016, 0.0022, 0, 0.007, -0.03 + i * 0.006, gunDark, slide); // front grip grooves
+  box(0.001, 0.009, 0.03, 0.0152, 0.019, 0.02, gunDark, slide);            // ejection port
+  box(0.0005, 0.005, 0.022, 0.0158, 0.019, 0.02, brassMat, slide);         // a round sitting in the chamber
+  box(0.004, 0.008, 0.005, 0, 0.031, -0.09, gunDark, slide);               // front sight
+  box(0.0025, 0.0025, 0.001, 0, 0.033, -0.087, glowMat, slide);            // its dot faces you
+  box(0.024, 0.008, 0.007, 0, 0.031, 0.082, gunDark, slide);               // rear sight
+  box(0.0025, 0.0025, 0.001, -0.007, 0.032, 0.086, glowMat, slide);
+  box(0.0025, 0.0025, 0.001, 0.007, 0.032, 0.086, glowMat, slide);
   // frame
   box(0.028, 0.02, 0.15, 0, -0.012, 0.0, gunDark, g);
   box(0.024, 0.012, 0.07, 0, -0.026, -0.04, gunDark, g);                   // dust cover
