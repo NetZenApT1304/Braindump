@@ -193,7 +193,7 @@ export class Ledger {
     if (options.length > 1 && i === this.lastPick[key]) i = (i + 1) % options.length;
     this.lastPick[key] = i;
     const text = options[i].replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
-    this.onSpeak?.(text, key);
+    this.onSpeak?.(text, key, `${key}_${i + 1}`);   // the clip id matches the recording script, e.g. clear_anger_2
     return text;
   }
 

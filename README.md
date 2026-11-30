@@ -111,4 +111,5 @@ The Quest only allows VR on HTTPS pages. GitHub Pages works: **Settings → Page
 - `src/enemies.js`: rigged enemy models and their animation
 - `src/map.js`, `src/story.js`: the zones, collision, pathfinding, lore and props
 - `src/ledger.js`: the Ledger's moods, interests, memory, wave planning and dialogue
+- `audio/`: the Ledger's recorded voice clips, named as in the recording script (e.g. `clear_anger_2.mp3`; `.m4a` and `.wav` work too). A line with a recording plays it through a machine-voice effect (slower and lower, ring modulation, grit, a metallic comb echo and a room tail); lines without one use the browser's speech voice.
 - `src/art.js`: procedural textures, barcodes and in-world buttons

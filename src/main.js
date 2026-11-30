@@ -243,13 +243,100 @@ scene.add(ledgerScreen.mesh);
   }
 }
 
-const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '' };
-function speak(text) {
-  if (IS_HOST()) net.send({ t: 'say', text });
+const speech = { queue: [], text: '', shown: 0, hold: 0, wait: 0, last: '', clipWait: 0, clipEnd: 0 };
+function speak(text, key, clip) {
+  if (IS_HOST()) net.send({ t: 'say', text, clip });
   speech.last = text;
-  speech.queue.push(text);
+  loadClip(clip);                                   // start fetching the recording now, so it's ready when the line comes up
+  speech.queue.push({ text, clip });
   if (speech.queue.length > 6) speech.queue.shift();
 }
+
+// ---- Recorded voice clips ----
+// Put recordings in the audio/ folder named as in the recording script (greet_new_1.mp3,
+// clear_anger_2.m4a, ...). A line with a recording plays it through the machine-voice effect
+// below; a line without one falls back to the browser's speech voice.
+const CLIP_EXT = ['mp3', 'm4a', 'wav'];
+const clips = new Map();                            // id -> AudioBuffer, null (no recording) or a Promise while loading
+let clipDecoder = null;
+function loadClip(id) {
+  if (!id || clips.has(id)) return;
+  clips.set(id, (async () => {
+    for (const ext of CLIP_EXT) {
+      try {
+        const res = await fetch(`audio/${id}.${ext}`);
+        if (!res.ok) continue;
+        const data = await res.arrayBuffer();
+        clipDecoder ??= new OfflineAudioContext(1, 1, 44100);   // decodes before the player has touched anything
+        const buf = await clipDecoder.decodeAudioData(data);
+        clips.set(id, buf);
+        return;
+      } catch { /* try the next format */ }
+    }
+    clips.set(id, null);
+  })());
+}
+const clipState = (id) => { const c = id ? clips.get(id) : null; return c instanceof AudioBuffer ? 'ready' : c ? 'loading' : 'none'; };
+// The machine voice: a little slower and lower, band-shaped, ring-modulated, gritty, with a metallic
+// comb echo and a room tail. Your recording goes in plain; this makes it the Ledger.
+const VOICE_FX = { rate: 0.9, ring: 0.3, ringHz: 55, grit: 6, comb: 0.22, room: 0.25 };
+let voiceFx = null;
+function voiceChain() {
+  if (voiceFx) return voiceFx;
+  const ctx = ac;
+  const input = ctx.createGain();
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;
+  const presence = ctx.createBiquadFilter(); presence.type = 'peaking'; presence.frequency.value = 2400; presence.gain.value = 5; presence.Q.value = 0.8;
+  const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 220; low.gain.value = 4;
+  const shaper = ctx.createWaveShaper();
+  const curve = new Float32Array(1024), k = VOICE_FX.grit;
+  for (let i = 0; i < curve.length; i++) { const x = (i / (curve.length - 1)) * 2 - 1; curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x)); }
+  shaper.curve = curve;
+  input.connect(hp).connect(low).connect(presence).connect(shaper);
+  const mix = ctx.createGain(); mix.gain.value = 0.9;
+  const dry = ctx.createGain(); dry.gain.value = 1 - VOICE_FX.ring;
+  shaper.connect(dry).connect(mix);
+  // ring modulator: the voice multiplied by a low hum
+  const ringAmp = ctx.createGain(); ringAmp.gain.value = 0;
+  const osc = ctx.createOscillator(); osc.frequency.value = VOICE_FX.ringHz;
+  const depth = ctx.createGain(); depth.gain.value = 1;
+  osc.connect(depth).connect(ringAmp.gain); osc.start();
+  const ringOut = ctx.createGain(); ringOut.gain.value = VOICE_FX.ring;
+  shaper.connect(ringAmp).connect(ringOut).connect(mix);
+  // metallic comb echo
+  const delay = ctx.createDelay(0.1); delay.delayTime.value = 0.017;
+  const fb = ctx.createGain(); fb.gain.value = 0.5;
+  const combOut = ctx.createGain(); combOut.gain.value = VOICE_FX.comb;
+  mix.connect(delay); delay.connect(fb).connect(delay); delay.connect(combOut);
+  // a big metal room
+  const room = ctx.createConvolver();
+  const len = Math.floor(ctx.sampleRate * 1.8), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  room.buffer = ir;
+  const roomOut = ctx.createGain(); roomOut.gain.value = VOICE_FX.room;
+  mix.connect(room).connect(roomOut);
+  // even out loud and quiet takes, then out
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -22; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
+  const out = ctx.createGain(); out.gain.value = 1.1;
+  mix.connect(comp); combOut.connect(comp); roomOut.connect(comp);
+  comp.connect(out).connect(ctx.destination);
+  voiceFx = { input };
+  return voiceFx;
+}
+function playClip(buf) {
+  if (!audioUnlocked || !ac) return 0;
+  try {
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = VOICE_FX.rate;
+    src.connect(voiceChain().input);
+    src.start();
+    const dur = buf.duration / VOICE_FX.rate;
+    speech.clipEnd = ac.currentTime + dur;
+    return dur;
+  } catch { return 0; }
+}
+const clipPlaying = () => !!ac && ac.currentTime < speech.clipEnd;
 
 // The Ledger's voice: the browser's built-in speech, pitched down.
 // If the headset has no speech voices it falls back to the chirps.
@@ -312,17 +399,24 @@ function updateSpeech(dt) {
   if (speech.shown < speech.text.length) {
     const before = Math.floor(speech.shown);
     speech.shown = Math.min(speech.text.length, speech.shown + dt * 38);
-    const chirpVol = ledgerVoice && audioUnlocked ? 0.015 : 0.05;
+    const chirpVol = clipPlaying() ? 0 : ledgerVoice && audioUnlocked ? 0.015 : 0.05;
     if (Math.floor(speech.shown) !== before && before % 3 === 0) tone(90 + Math.random() * 60, 0.05, chirpVol, 'sawtooth');
-  } else if (speech.hold > 0 || (voiceBusy() && speech.wait < 12)) {
+  } else if (speech.hold > 0 || clipPlaying() || (voiceBusy() && speech.wait < 12)) {
     speech.hold -= dt;
     speech.wait += dt;
+  } else if (speech.queue.length && clipState(speech.queue[0].clip) === 'loading' && speech.clipWait < 1.2) {
+    speech.clipWait += dt;                          // give a recording a moment to finish downloading
   } else if (speech.queue.length) {
-    speech.text = speech.queue.shift();
+    const next = speech.queue.shift();
+    speech.text = next.text;
     speech.shown = 0;
     speech.hold = 3.5;
     speech.wait = 0;
-    voice(speech.text);
+    speech.clipWait = 0;
+    const buf = clipState(next.clip) === 'ready' ? clips.get(next.clip) : null;
+    const dur = buf ? playClip(buf) : 0;
+    if (dur) speech.hold = Math.max(2.5, dur + 0.6);
+    else voice(speech.text);                        // no recording for this line (yet): computer voice
   }
   screenTimer -= dt;
   // Redraw (and re-upload) the big screen only when something on it changed
@@ -3415,7 +3509,7 @@ let netProjMeshes = [];
 function clientMessage(m) {
   switch (m.t) {
     case 's': applySnapshot(m); break;
-    case 'say': speak(m.text); break;
+    case 'say': speak(m.text, null, m.clip); break;
     case 'mood': Object.assign(ledger.mood, m.m); Object.assign(ledger.memory.interests, m.i); break;
     case 'start': leaveMenu(); break;
     case 'shot': remoteShot(m); break;
