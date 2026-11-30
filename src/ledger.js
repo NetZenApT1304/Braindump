@@ -310,6 +310,7 @@ export class Ledger {
     const weights = {
       crawler: 1, husk: n >= 2 ? 0.6 : 0, drone: n >= 3 ? 0.5 : 0,
       spitter: n >= 3 ? 0.4 : 0, thief: n >= 2 ? 0.35 : 0,
+      warden: n >= 4 ? 0.3 : 0,
     };
     const notes = [];
     const fav = this.favouriteWeapon();
@@ -317,7 +318,7 @@ export class Ledger {
     const boss = bossWave ? { hp: 40 + n * 8, resist: fav } : null;
     if (boss) notes.push('boss_intro');
     if (n >= 3 && info.moved !== undefined && info.moved < 10) { weights.spitter += 0.8; notes.push('adapt_static'); }
-    if (this.accuracy() > 0.55 && n >= 2) { weights.crawler += 0.8; notes.push('adapt_accuracy'); }
+    if (this.accuracy() > 0.55 && n >= 2) { weights.crawler += 0.8; if (n >= 4) weights.warden += 0.3; notes.push('adapt_accuracy'); }
     if (fav === 'shotgun' && n >= 3) { weights.drone += 0.8; notes.push('adapt_shotgun'); }
     if (fav === 'rifle' && n >= 2) { weights.husk += 0.8; notes.push('adapt_rifle'); }
     if (fav === 'pistol' && n >= 4) { weights.husk += 0.3; weights.crawler += 0.3; notes.push('adapt_pistol'); }

@@ -51,6 +51,7 @@ const ENEMY_TYPES = {
   brute:   { hp: 16, speed: 0.9,  dps: 28, value: 45, reach: 1.4 },
   spitter: { hp: 3,  speed: 1.4,  dps: 6,  value: 15, reach: 0.9, ranged: { range: 7, cooldown: 2.8, speed: 5, damage: 12, burst: 1, muzzle: 0.72 } },
   thief:   { hp: 2,  speed: 3.0,  dps: 4,  value: 10, reach: 0.9, thief: true },
+  warden:  { hp: 9,  speed: 1.0,  dps: 18, value: 32, reach: 1.1, ranged: { range: 13, cooldown: 99, speed: 6.5, damage: 9, burst: 1, muzzle: 1.4 } },
   boss:    { hp: 60, speed: 0.7,  dps: 35, value: 25, reach: 1.9, ranged: { range: 14, cooldown: 3.2, speed: 4.5, damage: 10, burst: 3, muzzle: 1.68 }, boss: true },
 };
 
@@ -1507,8 +1508,10 @@ function drawBossBar(e) {
 }
 
 function damageEnemy(e, amount, weak) {
+  if (e.shieldUp) { shieldPing(e); if (e.puppet) net.send({ t: 'hit', id: e.id, d: 0, w: 0 }); return; } // the Warden's bubble eats it
   if (e.puppet) { e.flash = 0.08; net.send({ t: 'hit', id: e.id, d: +amount.toFixed(2), w: weak ? 1 : 0 }); return; } // the host decides
   if (e.hp <= 0) return;
+  if (e.type === 'warden' && weak) { amount *= 2; tone(1100, 0.06, 0.1); }   // its exposed core
   if (e.spec.boss) {
     if (G.weapon === G.boss?.resist) amount *= 0.4; // built to resist your favourite
     if (weak) { amount *= 3; e.coreFlash = 0.1; tone(1200, 0.06, 0.1); }
@@ -1520,6 +1523,12 @@ function damageEnemy(e, amount, weak) {
   e.flash = 0.08;
   if (e.bar) drawBossBar(e);
   if (e.hp <= 0) killEnemy(e);
+}
+
+function shieldPing(e) {
+  e.shieldHit = 0.15;
+  const now = clock.elapsedTime;
+  if (now - (e.pingT ?? -1) > 0.06) { e.pingT = now; tone(1800 + Math.random() * 600, 0.05, 0.06, 'triangle', 2600); noise(6000, 0.03, 0.05); }
 }
 
 function killEnemy(e) {
@@ -1962,6 +1971,51 @@ function bruteLogic(e, dt, dist) {
   } else { e.group.rotation.x *= 0.9; if (st.t <= 0) { st.mode = 'walk'; st.cd = 4 + Math.random() * 3; } }
 }
 
+// ---- Wardens: shielded; drop the bubble only to fire the arc cannon. Time your shots ----
+function wardenLogic(e, dt, dist) {
+  const p = e.group.position, r = e.spec.ranged;
+  const st = e.ai ??= { mode: 'guard', t: 3 + Math.random() * 2, dir: Math.random() < 0.5 ? 1 : -1 };
+  st.t -= dt;
+  const dx = camWorld.x - p.x, dz = camWorld.z - p.z, d = Math.hypot(dx, dz) || 1;
+  e.group.rotation.y = Math.atan2(dx, dz);
+  e.attacking = false;
+  e.shieldCharge = st.mode === 'charge';
+  e.shieldUp = st.mode !== 'open';
+  if (st.mode === 'guard') {
+    const sees = map.lineClear(p.x, p.z, camWorld.x, camWorld.z);
+    if (dist <= e.spec.reach) { e.attacking = true; if (G.state === 'wave') hurtPlayer(e.spec.dps * dt); }  // shield bash up close
+    else if (!sees || dist > 7) moveEnemy(e, camWorld.x, camWorld.z, dt);
+    else {                                         // in range: step sideways, keep a little distance
+      const px = p.x, pz = p.z, back = dist < 3.5;
+      const mx = back ? -dx / d : (-dz / d) * st.dir, mz = back ? -dz / d : (dx / d) * st.dir, spd = e.speed * (back ? 0.7 : 0.35);
+      p.x += mx * spd * dt; p.z += mz * spd * dt;
+      map.resolve(p, 0.4, px, pz);
+      if (Math.hypot(p.x - px, p.z - pz) < spd * dt * 0.3) st.dir *= -1;
+    }
+    if (st.t <= 0 && sees && dist < r.range && G.state === 'wave') {
+      st.mode = 'charge'; st.t = 0.85;
+      tone(300, 0.85, 0.12, 'sawtooth', 1400);   // the rising whine is your cue
+      noise(3000, 0.6, 0.05);
+    }
+  } else if (st.mode === 'charge') {
+    if (st.t <= 0) {
+      st.mode = 'open'; st.t = 2.3; st.shots = 3; st.shotT = 0.25;
+      tone(900, 0.3, 0.14, 'square', 120); noise(800, 0.25, 0.15);   // the bubble collapses
+    }
+  } else if (st.mode === 'open') {
+    st.shotT -= dt;
+    if (st.shots > 0 && st.shotT <= 0 && G.state === 'wave') {
+      st.shots--; st.shotT = 0.35;
+      spawnProjectile(e, r, camWorld.clone());
+      tone(160, 0.12, 0.12, 'square', 60);
+    }
+    if (st.t <= 0) {
+      st.mode = 'guard'; st.t = 3 + Math.random() * 2.5; st.dir *= Math.random() < 0.5 ? -1 : 1;
+      tone(240, 0.35, 0.12, 'sine', 900);          // shield back up
+    }
+  }
+}
+
 // ---- Drones: circle you at a distance, dive in, pull back ----
 function droneLogic(e, dt, dist) {
   const p = e.group.position;
@@ -2142,6 +2196,7 @@ function updateEnemiesInner(dt) {
     else if (e.type === 'brute') bruteLogic(e, dt, dist);
     else if (e.type === 'drone') droneLogic(e, dt, dist);
     else if (e.type === 'spitter') spitterLogic(e, dt, dist);
+    else if (e.type === 'warden') wardenLogic(e, dt, dist);
     else if (!(e.spec.thief && thiefLogic(e, dt))) {
       e.group.rotation.y = Math.atan2(dx, dz);
       const r = e.spec.ranged;
@@ -3261,7 +3316,7 @@ function snapshot() {
   const e = G.enemies.map(en => {
     const p = en.group.position;
     return [en.id, TYPES.indexOf(en.type), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), ...Q4(en.group.quaternion),
-      +(en.moveSpeed ?? 0).toFixed(2), (en.attacking ? 1 : 0) | (en.gold ? 2 : 0) | (en.carrying ? 4 : 0),
+      +(en.moveSpeed ?? 0).toFixed(2), (en.attacking ? 1 : 0) | (en.gold ? 2 : 0) | (en.carrying ? 4 : 0) | (en.shieldUp ? 8 : 0) | (en.shieldCharge ? 16 : 0),
       en.armPose ?? null, en.climb?.state ?? null, en.spec.boss ? +(en.hp / en.maxHp).toFixed(3) : null,
       en.fireT !== undefined ? +en.fireT.toFixed(2) : null];
   });
@@ -3397,6 +3452,7 @@ function applySnapshot(m) {
     }
     en.net.p.set(x, y, z); en.net.q.set(qx, qy, qz, qw);
     en.moveSpeed = ms; en.attacking = !!(flags & 1); en.gold = !!(flags & 2); en.carrying = flags & 4 ? {} : null;
+    if (en.type === 'warden') { en.shieldUp = !!(flags & 8); en.shieldCharge = !!(flags & 16); }
     en.armPose = arm ?? undefined; en.fireT = fireT ?? undefined;
     if (en.climb && climb) en.climb.state = climb;
     if (hpr !== null && en.bar && Math.abs(en.hp - hpr) > 0.001) { en.hp = hpr; en.maxHp = 1; drawBossBar(en); }

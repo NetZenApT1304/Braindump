@@ -51,6 +51,7 @@ Every enemy is a detailed, rigged model (flesh, ribs, metal plating, bone claws,
 - **Drone:** circles you at a distance, dives in to attack, then pulls back. Wobbles when hit.
 - **Brute:** roars, then charges in a straight line. If it misses and slams into a wall or cover it's stunned and takes double damage.
 - **Spitter:** a knuckle-walking beast with a huge glowing sac on its back. Keeps its distance, backs away if you rush it and strafes while it spits glowing projectiles. Dodge them or shoot them out of the air.
+- **Warden** (from wave 4): a tall armoured construct on digitigrade legs, with a shield generator on its back, a shield emitter on one forearm and an arc cannon on the other. It walks inside a cyan hex-grid energy bubble that bullets spark off harmlessly. Every few seconds it charges its cannon: a rising whine plays and the bubble flickers. Then the shield drops and it fires three bolts, and for about two seconds it's open. Hit it then; the glowing core in its chest takes double damage. Get too close and it shield-bashes you. The Ledger sends more of them when your aim is good.
 - **Scavenger:** a tall, bird-legged scuttler with a lantern eye, long grabber arms and a basket on its back. Grabs loose scrap and runs for a gate. Kill it to get the scrap back.
 - **The Auditor (boss, every 5 waves):** built to resist your favourite weapon. Shoot its glowing core for triple damage. It summons crawlers and fires volleys, and drops a pile of gold scrap.
 

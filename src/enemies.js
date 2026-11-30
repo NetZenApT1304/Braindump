@@ -11,6 +11,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 const C = {
   metal: 0x6a5446, dark: 0x2c2422, flesh: 0x7a2c26, sinew: 0x9a4030, bone: 0xb8a684,
   wire: 0x1c1a1a, pale: 0x8a7a6c, eye: 0xff3a10, ember: 0xff7a20, gold: 0xffc040,
+  plate: 0x8a7e72, cyan: 0x5ad8ff,
 };
 const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
 const _c = new THREE.Color(), _v = new THREE.Vector3();
@@ -442,14 +443,155 @@ function thiefAnimate(e, dt, b) {
 }
 
 // ---------------------------------------------------------------- templates, cloning, hitboxes
+
+// ---------------------------------------------------------------- WARDEN
+// A tall armoured construct inside an energy shield. Bullets spark off the bubble; it only drops
+// the shield to fire its arc cannon, and that's your window. The chest core takes double damage.
+function wardenTemplate() {
+  const r = new Rig();
+  const pelvis = r.bone('pelvis', r.root, 0, 1.02, 0);
+  r.add(pelvis, geo.box(0.34, 0.12, 0.2), C.dark);
+  r.add(pelvis, geo.sph(0.16, 0.08, 0.12), C.flesh, { at: [0, -0.04, 0] });
+  for (const s of [-1, 1]) r.add(pelvis, geo.box(0.12, 0.2, 0.025), C.plate, { at: [s * 0.13, -0.12, 0.11], rot: [0.15, 0, s * 0.12] });  // tassets
+  r.add(pelvis, geo.box(0.14, 0.22, 0.025), C.plate, { at: [0, -0.13, 0.115], rot: [0.12, 0, 0] });
+  const spine = r.bone('spine', pelvis, 0, 0.1, 0, 0.08, 0, 0);
+  r.add(spine, geo.cyl(0.08, 0.1, 0.24), C.sinew, { at: [0, 0.11, 0] });
+  for (let i = 0; i < 4; i++) r.add(spine, geo.box(0.06, 0.04, 0.06), C.bone, { at: [0, 0.03 + i * 0.065, -0.085] });
+  for (const s of [-1, 1]) r.add(spine, geo.cyl(0.012, 0.012, 0.26), C.wire, { at: [s * 0.07, 0.12, 0.05], rot: [0, 0, s * 0.1] });
+  const chest = r.bone('chest', spine, 0, 0.25, 0);
+  // carapace: layered chest plates around a glowing core
+  r.add(chest, geo.sph(0.24, 0.22, 0.16), C.flesh, { at: [0, 0.14, 0] });
+  r.add(chest, geo.box(0.46, 0.3, 0.1), C.metal, { at: [0, 0.2, 0.1] });
+  for (const s of [-1, 1]) {
+    r.add(chest, geo.box(0.2, 0.26, 0.04), C.plate, { at: [s * 0.13, 0.2, 0.165], rot: [0, s * 0.35, 0] });
+    for (let i = 0; i < 3; i++) r.add(chest, geo.box(0.16, 0.025, 0.02), C.dark, { at: [s * 0.14, 0.11 + i * 0.07, 0.19], rot: [0, s * 0.35, 0] });
+  }
+  r.add(chest, geo.tor(0.07, 0.016, Math.PI * 2, 5, 16), C.dark, { at: [0, 0.2, 0.17] });            // core housing
+  r.add(chest, geo.sph(0.055), C.cyan, { at: [0, 0.2, 0.17], glow: true });                            // the core
+  for (let i = 0; i < 4; i++) r.add(chest, geo.box(0.012, 0.05, 0.01), C.cyan, { at: [-0.12 + i * 0.08, 0.04, 0.16], glow: true });
+  // shield generator on its back: three cells, fins and conduits
+  r.add(chest, geo.box(0.36, 0.38, 0.16), C.dark, { at: [0, 0.2, -0.19] });
+  for (let i = 0; i < 3; i++) {
+    r.add(chest, geo.cyl(0.045, 0.045, 0.26), C.metal, { at: [-0.11 + i * 0.11, 0.22, -0.29] });
+    r.add(chest, geo.cyl(0.03, 0.03, 0.2), C.cyan, { at: [-0.11 + i * 0.11, 0.22, -0.32], glow: true });
+  }
+  for (let i = 0; i < 4; i++) r.add(chest, geo.box(0.015, 0.16, 0.14), C.plate, { at: [-0.12 + i * 0.08, 0.47, -0.2], rot: [-0.3, 0, 0] });
+  r.add(chest, geo.cyl(0.006, 0.006, 0.38), C.wire, { at: [0.16, 0.5, -0.22], rot: [0.2, 0, -0.2] });  // antenna
+  r.add(chest, geo.sph(0.016), C.ember, { at: [0.2, 0.69, -0.18], glow: true });
+  // pauldrons
+  for (const s of [-1, 1]) {
+    r.add(chest, geo.sph(0.16, 0.1, 0.15), C.plate, { at: [s * 0.3, 0.36, 0] });
+    for (let k = 0; k < 3; k++) r.add(chest, geo.box(0.2, 0.02, 0.17), C.dark, { at: [s * 0.32, 0.3 - k * 0.045, 0], rot: [0, 0, s * (0.35 + k * 0.12)] });
+  }
+  const neck = r.bone('neck', chest, 0, 0.37, 0.02);
+  r.add(neck, geo.cyl(0.05, 0.065, 0.1), C.sinew, { at: [0, 0.04, 0] });
+  for (const x of [-0.035, 0.035]) r.add(neck, geo.cyl(0.008, 0.008, 0.12), C.wire, { at: [x, 0.05, 0.04] });
+  const head = r.bone('head', neck, 0, 0.09, 0);
+  // helmet with a single visor slit
+  r.add(head, geo.sph(0.12, 0.13, 0.13), C.plate, { at: [0, 0.08, 0] });
+  r.add(head, geo.box(0.22, 0.06, 0.16), C.metal, { at: [0, 0.07, 0.04] });
+  r.add(head, geo.box(0.17, 0.016, 0.02), C.cyan, { at: [0, 0.085, 0.125], glow: true });
+  r.add(head, geo.box(0.04, 0.16, 0.2), C.dark, { at: [0, 0.18, -0.01] });                            // crest
+  for (const s of [-1, 1]) r.add(head, geo.cyl(0.02, 0.025, 0.05), C.dark, { at: [s * 0.12, 0.06, 0.02], rot: [0, 0, Math.PI / 2] });
+  r.add(head, geo.box(0.12, 0.05, 0.06), C.bone, { at: [0, -0.01, 0.09] });                           // jaw guard
+  // left arm: the shield emitter on the forearm
+  {
+    const sh = r.bone('shL', chest, 0.3, 0.3, 0, 0, 0, 0.1);
+    r.add(sh, geo.cap(0.055, 0.24), C.flesh, { at: [0, -0.16, 0] });
+    r.add(sh, geo.box(0.1, 0.18, 0.1), C.plate, { at: [0, -0.15, 0] });
+    r.add(sh, geo.sph(0.06), C.dark, { at: [0, -0.31, 0] });
+    const el = r.bone('elL', sh, 0, -0.31, 0, -0.3, 0, 0);
+    r.add(el, geo.cap(0.05, 0.22), C.sinew, { at: [0, -0.14, 0] });
+    r.add(el, geo.box(0.11, 0.2, 0.11), C.metal, { at: [0, -0.15, 0] });
+    r.add(el, geo.cyl(0.11, 0.11, 0.035, 14), C.dark, { at: [0, -0.2, 0.08], rot: [Math.PI / 2, 0, 0] }); // emitter disc
+    r.add(el, geo.tor(0.1, 0.012, Math.PI * 2, 4, 16), C.metal, { at: [0, -0.2, 0.1] });
+    r.add(el, geo.cyl(0.045, 0.045, 0.02, 12), C.cyan, { at: [0, -0.2, 0.105], rot: [Math.PI / 2, 0, 0], glow: true });
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; r.add(el, geo.sph(0.012), C.cyan, { at: [Math.cos(a) * 0.08, -0.2 + Math.sin(a) * 0.08, 0.1], glow: true }); }
+    r.add(el, geo.box(0.07, 0.06, 0.05), C.pale, { at: [0, -0.33, 0] });
+  }
+  // right arm: the arc cannon
+  {
+    const sh = r.bone('shR', chest, -0.3, 0.3, 0, 0, 0, -0.1);
+    r.add(sh, geo.cap(0.055, 0.24), C.flesh, { at: [0, -0.16, 0] });
+    r.add(sh, geo.box(0.1, 0.18, 0.1), C.plate, { at: [0, -0.15, 0] });
+    r.add(sh, geo.sph(0.06), C.dark, { at: [0, -0.31, 0] });
+    const el = r.bone('elR', sh, 0, -0.31, 0, -0.3, 0, 0);
+    r.add(el, geo.cyl(0.07, 0.08, 0.32), C.metal, { at: [0, -0.17, 0] });                              // cannon body
+    r.add(el, geo.cyl(0.04, 0.04, 0.12), C.dark, { at: [0, -0.37, 0] });                               // barrel
+    r.add(el, geo.cyl(0.055, 0.045, 0.04), C.dark, { at: [0, -0.44, 0] });                             // muzzle
+    for (const s of [-1, 1]) r.add(el, geo.box(0.02, 0.22, 0.06), C.plate, { at: [s * 0.085, -0.18, 0] });
+    for (let i = 0; i < 3; i++) r.add(el, geo.cyl(0.006, 0.006, 0.28), C.wire, { at: [0.05 * Math.cos(i * 2.1), -0.15, 0.05 * Math.sin(i * 2.1) + 0.04] });
+    const coil = r.bone('coil', el, 0, -0.17, 0);
+    for (let i = 0; i < 4; i++) r.add(coil, geo.tor(0.082, 0.01, Math.PI * 2, 4, 14), C.ember, { at: [0, -0.1 + i * 0.065, 0], rot: [Math.PI / 2, 0, 0], glow: true });
+    r.add(coil, geo.sph(0.03), C.ember, { at: [0, -0.29, 0], glow: true });
+  }
+  // digitigrade armoured legs
+  for (const s of [1, -1]) {
+    const n = s > 0 ? 'L' : 'R';
+    const hip = r.bone('hip' + n, pelvis, s * 0.13, -0.05, 0, -0.25, 0, 0);
+    r.add(hip, geo.cap(0.075, 0.32), C.flesh, { at: [0, -0.22, 0] });
+    r.add(hip, geo.box(0.13, 0.3, 0.06), C.plate, { at: [0, -0.2, 0.06] });
+    r.add(hip, geo.sph(0.07), C.metal, { at: [0, -0.43, 0] });
+    const knee = r.bone('knee' + n, hip, 0, -0.43, 0, 0.75, 0, 0);
+    r.add(knee, geo.cap(0.055, 0.3), C.sinew, { at: [0, -0.2, 0] });
+    r.add(knee, geo.box(0.09, 0.3, 0.05), C.metal, { at: [0, -0.2, -0.05] });
+    for (let k = 0; k < 2; k++) r.add(knee, geo.cyl(0.01, 0.01, 0.3), C.wire, { at: [s * 0.04, -0.2, 0.05 - k * 0.02] });
+    const ankle = r.bone('ankle' + n, knee, 0, -0.4, 0, -0.5, 0, 0);
+    r.add(ankle, geo.cap(0.04, 0.16), C.dark, { at: [0, -0.1, 0] });
+    r.add(ankle, geo.box(0.14, 0.05, 0.24), C.metal, { at: [0, -0.2, 0.05] });                       // armoured foot
+    for (const dx of [-0.045, 0, 0.045]) r.add(ankle, geo.cone(0.018, 0.07), C.bone, { at: [dx, -0.2, 0.2], rot: [Math.PI / 2, 0, 0] });
+    r.add(ankle, geo.cone(0.02, 0.08), C.bone, { at: [0, -0.18, -0.09], rot: [-Math.PI / 2, 0, 0] });  // heel spur
+  }
+  return r.build();
+}
+function wardenAnimate(e, dt, b, cam) {
+  const sp = e.moveSpeed, walk = Math.min(1, sp / 0.5);
+  e.gait = (e.gait ?? 0) + dt * (1.5 + sp * 4);
+  const g = e.gait, sw = Math.sin(g) * 0.45 * walk;
+  b.hipL.rotation.x = -0.25 + sw; b.hipR.rotation.x = -0.25 - sw;
+  b.kneeL.rotation.x = 0.75 + Math.max(0, Math.sin(g + Math.PI / 2)) * 0.5 * walk;
+  b.kneeR.rotation.x = 0.75 + Math.max(0, Math.sin(g - Math.PI / 2)) * 0.5 * walk;
+  b.ankleL.rotation.x = -0.5 - (b.kneeL.rotation.x - 0.75) * 0.6;
+  b.ankleR.rotation.x = -0.5 - (b.kneeR.rotation.x - 0.75) * 0.6;
+  b.pelvis.position.y = 1.02 - Math.abs(Math.cos(g)) * 0.03 * walk;
+  const br = Math.sin(e.t * 1.8);
+  b.chest.scale.set(1 + br * 0.015, 1 + br * 0.01, 1 + br * 0.025);
+  b.chest.rotation.z = Math.sin(g) * 0.05 * walk;
+  const k = Math.min(1, dt * 8);
+  // emitter arm held out while shielded; cannon raised to fire
+  const shieldArm = e.shieldUp ? -1.25 : -0.25;
+  b.shL.rotation.x += (shieldArm - b.shL.rotation.x) * k;
+  b.elL.rotation.x += ((e.shieldUp ? -0.35 : -0.15) - b.elL.rotation.x) * k;
+  const aiming = e.shieldCharge || !e.shieldUp;
+  b.shR.rotation.x += ((aiming ? -1.45 : -0.2 + Math.sin(g) * 0.2 * walk) - b.shR.rotation.x) * k;
+  b.elR.rotation.x += ((aiming ? -0.1 : -0.35) - b.elR.rotation.x) * k;
+  b.coil.rotation.y += dt * (aiming ? 18 : 2);
+  b.coil.scale.setScalar(e.shieldCharge ? 1 + Math.random() * 0.15 : aiming ? 1.08 : 1);
+  _v.copy(cam); e.group.worldToLocal(_v);
+  b.head.rotation.y += (THREE.MathUtils.clamp(Math.atan2(_v.x, _v.z), -0.7, 0.7) - b.head.rotation.y) * Math.min(1, dt * 4);
+  // the shield bubble: steady while up, flickering while it charges, gone while it fires
+  const sh = b.shield;
+  e.shieldLevel = (e.shieldLevel ?? 1) + ((e.shieldUp ? 1 : 0) - (e.shieldLevel ?? 1)) * Math.min(1, dt * (e.shieldUp ? 6 : 14));
+  e.shieldHit = Math.max(0, (e.shieldHit ?? 0) - dt);
+  const flick = e.shieldCharge ? (Math.random() < 0.35 ? 0.15 : 1) : 1;
+  const lv = e.shieldLevel * flick;
+  sh.group.visible = lv > 0.03;
+  sh.fill.opacity = (0.1 + e.shieldHit * 2.2) * lv;
+  sh.grid.opacity = (0.35 + e.shieldHit * 3) * lv;
+  sh.group.scale.set(1, 1.15, 1).multiplyScalar(0.92 + 0.08 * e.shieldLevel + e.shieldHit * 0.25);
+  sh.gridMesh.rotation.y += dt * 0.4;
+  sh.hitbox.layers.set(e.shieldUp ? 0 : 31);   // only blocks shots while it's up
+}
+
 const TEMPLATES = {};
 const BUILD = {
   crawler: crawlerTemplate, husk: () => humanoidTemplate('husk'), brute: () => humanoidTemplate('brute'),
   boss: () => humanoidTemplate('boss'), drone: droneTemplate, spitter: spitterTemplate, thief: thiefTemplate,
+  warden: wardenTemplate,
 };
 const ANIMATE = {
   crawler: crawlerAnimate, thief: thiefAnimate, spitter: spitterAnimate, drone: droneAnimate,
-  husk: humanoidAnimate, brute: humanoidAnimate, boss: humanoidAnimate,
+  husk: humanoidAnimate, brute: humanoidAnimate, boss: humanoidAnimate, warden: wardenAnimate,
 };
 
 export function buildEnemyModel(type) {
@@ -474,6 +616,24 @@ export function buildEnemyModel(type) {
   else if (type === 'thief') { hitbox = add(new THREE.BoxGeometry(0.5, 1.15, 0.6), group, 0, 0.58, 0); parts.carry = bones.carry; }
   else if (type === 'spitter') { hitbox = add(new THREE.BoxGeometry(0.8, 1.15, 1.0), group, 0, 0.58, 0.05); parts.sac = bones.sac; }
   else if (type === 'drone') hitbox = add(new THREE.SphereGeometry(0.4, 8, 6), group, 0, 0, 0);
+  else if (type === 'warden') {
+    hitbox = add(new THREE.BoxGeometry(0.75, 2.1, 0.6), group, 0, 1.05, 0);
+    const weak = add(new THREE.SphereGeometry(0.11, 8, 6), bones.chest, 0, 0.2, 0.2);    // the chest core
+    weak.userData.weak = true;
+    // the energy bubble: a faint shell plus a turning hex grid, and a hitbox that eats bullets while it's up
+    const sg = new THREE.Group();
+    sg.position.y = 1.08;
+    group.add(sg);
+    const fill = new THREE.MeshBasicMaterial({ color: C.cyan, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const grid = new THREE.MeshBasicMaterial({ color: C.cyan, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, wireframe: true });
+    sg.add(new THREE.Mesh(new THREE.SphereGeometry(1.0, 20, 14), fill));
+    const gridMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.01, 2), grid);
+    sg.add(gridMesh);
+    const shieldBox = add(new THREE.SphereGeometry(1.0, 10, 8), sg, 0, 0, 0);
+    shieldBox.userData.shield = true;
+    bones.shield = { group: sg, fill, grid, gridMesh, hitbox: shieldBox };
+    extra = [shieldBox, weak];
+  }
   else {
     hitbox = add(new THREE.BoxGeometry(0.7, 1.9, 0.5), group, 0, 0.95, 0);
     if (type === 'brute') group.scale.setScalar(1.6);
