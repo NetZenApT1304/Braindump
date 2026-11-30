@@ -45,25 +45,10 @@ const LINES = {
     'Predictable. I am already designing something worse.',
     'You bore me. Boredom is the only thing I fear, and you are feeding it.',
   ],
-  registered: [
-    'Item {code} logged. Feed it to me.',
-    '{code}. Acknowledged. Into the hopper.',
-    'Logged. Do not keep me waiting.',
-  ],
-  bad_code: [
-    'That number does not exist. Read the label.',
-    'Wrong. Every mistake is entered in your file.',
-    'I print the numbers large for creatures like you. Try again.',
-  ],
   sold: [
     '{value} credits. Your debt remains infinite.',
     '{value}. Spend it on something that will fail you.',
     'Accepted. {value} credits.',
-  ],
-  rejected: [
-    'Unlogged matter. You insult the ledger.',
-    'Enter the code first. Then feed me. That is the order of things.',
-    'Unregistered. Rejected. Noted.',
   ],
   lost: [
     '{count} pieces abandoned on my floor. Waste is a sin I keep count of.',
@@ -141,7 +126,7 @@ const DARES = {
   carnage: (n) => { const k = 2 + Math.floor(n / 4); return { id: 'multi', k, text: `Score ${k} double kills`, short: `${k} DOUBLE KILLS` }; },
   speed: (n) => { const k = Math.round(30 + n * 8); return { id: 'fast', k, text: `Clear the wave in ${k} seconds`, short: `CLEAR IN ${k}S` }; },
   suffering: () => ({ id: 'bleed', k: 50, text: 'End the wave with less than 50 health', short: 'END UNDER 50 HP' }),
-  commerce: (n) => { const k = 2 + Math.floor(n / 3); return { id: 'trade', k, text: `Log ${k} scrap while the wave is still running`, short: `LOG ${k} MID-WAVE` }; },
+  commerce: (n) => { const k = 2 + Math.floor(n / 3); return { id: 'trade', k, text: `Feed ${k} scrap to the chute while the wave is still running`, short: `FEED ${k} MID-WAVE` }; },
 };
 
 function freshMemory() {
@@ -268,14 +253,11 @@ export class Ledger {
         this.say('clear_' + this.dominant(), { n: data.wave });
         break;
       }
-      case 'registered': this.feel('commerce', 0.2); this.say('registered', { code: data.code }); break;
-      case 'badCode': m.anger = clamp(m.anger + 0.12); m.amusement = clamp(m.amusement + 0.03); this.say('bad_code'); break;
       case 'sold':
         mem.scrapSold++;
         this.feel('commerce', 0.3);
         if (this.saleCount++ === 0 || Math.random() < 0.3) this.say('sold', { value: data.value });
         break;
-      case 'rejected': m.anger = clamp(m.anger + 0.2); this.say('rejected'); break;
       case 'stolen': m.amusement = clamp(m.amusement + 0.1); if (Math.random() < 0.6) this.say('stolen'); break;
       case 'lostScrap': m.anger = clamp(m.anger + 0.05 * data.count); this.say('lost', { count: data.count }); break;
       case 'bought': this.feel('commerce', 0.4); this.say('bought', { item: data.item }); break;
@@ -400,7 +382,7 @@ export class Ledger {
       case 'multi': return `${Math.min(s.multiKills, d.k)}/${d.k} DBL`;
       case 'fast': return `${Math.max(0, Math.ceil(d.k - s.time))}S LEFT`;
       case 'bleed': return `HP<${d.k}`;
-      case 'trade': return `${Math.min(s.logged, d.k)}/${d.k} LOG`;
+      case 'trade': return `${Math.min(s.logged, d.k)}/${d.k} FED`;
     }
     return '';
   }
