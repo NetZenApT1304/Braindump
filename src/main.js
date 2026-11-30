@@ -499,10 +499,70 @@ const HOPPER = new THREE.Vector3(-1.9, 0, -0.45);
 const hopper = new THREE.Group();
 hopper.position.copy(HOPPER);
 scene.add(hopper);
-for (const [x, z, w, d] of [[0, -0.27, 0.6, 0.06], [0, 0.27, 0.6, 0.06], [-0.27, 0, 0.06, 0.6], [0.27, 0, 0.06, 0.6]]) {
-  const side = new THREE.Mesh(new THREE.BoxGeometry(w, 1.0, d), darkMetal);
-  side.position.set(x, 0.5, z);
-  hopper.add(side);
+// Body: a riveted, banded intake with a flared mouth, scanner bars, a crusher gear and an outflow pipe.
+// The opening and outer walls keep the same size, so throwing and collision are unchanged.
+{
+  const steel = consoleSteel, black = consoleBlack;
+  const bx = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); hopper.add(m); return m; };
+  const cy = (r, h, x, y, z, mat, seg = 10) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat); m.position.set(x, y, z); hopper.add(m); return m; };
+  // plinth with hazard striping round the edge
+  bx(0.8, 0.07, 0.8, 0, 0.035, 0, darkMetal);
+  for (let i = 0; i < 10; i++) {
+    const mat = i % 2 ? black : consoleHazard, o = -0.36 + i * 0.08;
+    bx(0.08, 0.04, 0.006, o, 0.035, 0.403, mat); bx(0.08, 0.04, 0.006, o, 0.035, -0.403, mat);
+    bx(0.006, 0.04, 0.08, 0.403, 0.035, o, mat); bx(0.006, 0.04, 0.08, -0.403, 0.035, o, mat);
+  }
+  // four walls
+  for (const [x, z, w, d] of [[0, -0.27, 0.6, 0.06], [0, 0.27, 0.6, 0.06], [-0.27, 0, 0.06, 0.6], [0.27, 0, 0.06, 0.6]]) bx(w, 0.93, d, x, 0.535, z, darkMetal);
+  // corner posts and reinforcing bands with rivets
+  for (const [x, z] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) bx(0.05, 0.98, 0.05, x, 0.53, z, steel);
+  for (const y of [0.22, 0.62, 0.93]) {
+    bx(0.62, 0.035, 0.012, 0, y, 0.305, steel); bx(0.62, 0.035, 0.012, 0, y, -0.305, steel);
+    bx(0.012, 0.035, 0.62, 0.305, y, 0, steel); bx(0.012, 0.035, 0.62, -0.305, y, 0, steel);
+    for (let i = 0; i < 5; i++) { const o = -0.2 + i * 0.1; cy(0.008, 0.01, o, y, 0.313, black, 6).rotation.x = Math.PI / 2; cy(0.008, 0.01, 0.313, y, o, black, 6).rotation.z = Math.PI / 2; cy(0.008, 0.01, -0.313, y, o, black, 6).rotation.z = Math.PI / 2; }
+  }
+  // flared mouth above the hatch: four sloped plates
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.16, 0.025), steel);
+    plate.position.set(Math.sin(a) * 0.33, 1.07, Math.cos(a) * 0.33);
+    plate.rotation.set(0, a, 0, 'YXZ');
+    plate.rotateX(-0.45);
+    hopper.add(plate);
+  }
+  bx(0.76, 0.02, 0.025, 0, 1.15, 0.37, consoleHazard);                       // lip warning edge
+  // front: vent grate low down, scanner window, cable to the console side
+  bx(0.4, 0.14, 0.012, 0, 0.14, 0.31, black);
+  for (let i = 0; i < 6; i++) bx(0.38, 0.01, 0.016, 0, 0.085 + i * 0.022, 0.314, steel);
+  bx(0.34, 0.1, 0.014, 0, 0.42, 0.31, black);                                 // scanner readout frame
+  // outflow pipe from the back down into the floor
+  const curve = new THREE.CatmullRomCurve3([[0, 0.5, -0.3], [0, 0.48, -0.48], [0, 0.3, -0.6], [0, 0.0, -0.62]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  hopper.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.08, 10), steel));
+  for (const t of [0.15, 0.5, 0.85]) { const p = curve.getPoint(t), ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 6, 14), black); ring.position.copy(p); ring.lookAt(p.clone().add(curve.getTangent(t))); hopper.add(ring); }
+  // side hydraulics for the hatch
+  for (const side of [-1, 1]) {
+    cy(0.03, 0.34, side * 0.335, 0.72, -0.12, black).rotation.x = 0.0;
+    bx(0.07, 0.04, 0.07, side * 0.335, 0.53, -0.12, steel);
+  }
+  // beacon mast
+  bx(0.03, 0.3, 0.03, 0.26, 1.27, -0.26, steel);
+  cy(0.05, 0.02, 0.26, 1.42, -0.26, black);
+  bake(hopper);
+}
+// crusher gear on the right side: idles, spins hard when it eats
+const hopperGear = new THREE.Group();
+hopperGear.position.set(0.34, 0.4, 0.05);
+hopperGear.rotation.y = Math.PI / 2;
+hopper.add(hopperGear);
+{
+  const gearMat = art.lit({ color: 0x8a6a3a, roughness: 0.4, metalness: 0.85 });
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 16).rotateX(Math.PI / 2), gearMat);
+  hopperGear.add(disc);
+  for (let i = 0; i < 12; i++) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.03), gearMat); const a = (i / 12) * Math.PI * 2; t.position.set(Math.cos(a) * 0.145, Math.sin(a) * 0.145, 0); t.rotation.z = a; hopperGear.add(t); }
+  for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.025, 0.036), consoleBlack); sp.rotation.z = (i * Math.PI) / 4; hopperGear.add(sp); }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 10).rotateX(Math.PI / 2), consoleSteel);
+  hopperGear.add(hub);
+  bake(hopperGear);
 }
 const hopperGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
 const hopperGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.48).rotateX(-Math.PI / 2), hopperGlowMat);
@@ -520,9 +580,21 @@ for (const side of [-1, 1]) {
   hatch.doors.push(door);
 }
 const lampMat = new THREE.MeshBasicMaterial({ color: 0xff1a0a });
-const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), lampMat);
-lamp.position.set(0, 1.25, 0.3);
+const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), lampMat);
+lamp.position.set(0.26, 1.46, -0.26);
 hopper.add(lamp);
+// the chute scanner: emitters on two sides of the throat with a laser line between them
+for (const side of [-1, 1]) {
+  const em = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.12), consoleBlack);
+  em.position.set(side * 0.29, 1.05, 0);
+  hopper.add(em);
+}
+const scanLaser = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.006, 0.006), hopperGlowMat);
+scanLaser.position.y = 1.05;
+hopper.add(scanLaser);
+const scanReadout = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.06), hopperGlowMat);
+scanReadout.position.set(0, 0.42, 0.318);
+hopper.add(scanReadout);
 const hopperSign = art.makeScreen(0.5, 0.14, 256, 72);
 {
   const g = hopperSign.ctx;
@@ -531,10 +603,9 @@ const hopperSign = art.makeScreen(0.5, 0.14, 256, 72);
   g.fillText('FEED ME', 128, 38);
   hopperSign.refresh();
 }
-hopperSign.mesh.position.set(0, 1.12, 0);
+hopperSign.mesh.position.set(0, 0.77, 0.313);
 hopper.add(hopperSign.mesh);
 hopper.lookAt(0, 0, 0);
-hopperSign.mesh.position.z = 0.3;
 
 function inHopper(p) {
   return Math.abs(p.x - HOPPER.x) < 0.36 && Math.abs(p.z - HOPPER.z) < 0.36 && p.y > 0.6 && p.y < 1.6;
@@ -2198,6 +2269,8 @@ function updateScraps(dt) {
 }
 function updateHatch(dt) {
   hopperGlowMat.color.lerp(tmpColor.setHex(0xff6a1a), Math.min(1, dt * 2));
+  hopperGear.rotation.z -= dt * (0.4 + (hopperGlowMat.color.g > 0.6 ? 6 : 0));   // grinds when it has just eaten
+  scanLaser.position.y = 1.05 + Math.sin(clock.elapsedTime * 3) * 0.02 * hatch.open;
 
   // Open the hatch when scrap comes near it, shut it otherwise
   const wantOpen = G.scraps.some(sc => !sc.stored && sc.feeding <= 0 &&
