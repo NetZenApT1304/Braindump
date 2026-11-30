@@ -1999,7 +1999,7 @@ function wardenLogic(e, dt, dist) {
     }
   } else if (st.mode === 'charge') {
     if (st.t <= 0) {
-      st.mode = 'open'; st.t = 2.3; st.shots = 3; st.shotT = 0.25;
+      st.mode = 'open'; st.t = 3.2; st.shots = 3; st.shotT = 0.25;
       tone(900, 0.3, 0.14, 'square', 120); noise(800, 0.25, 0.15);   // the bubble collapses
     }
   } else if (st.mode === 'open') {
