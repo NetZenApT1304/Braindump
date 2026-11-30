@@ -56,7 +56,7 @@ Every enemy is a detailed, rigged model (flesh, ribs, metal plating, bone claws,
 
 ## Shop
 
-Buy the shotgun and rifle, repair your health, and buy upgrades that apply to every weapon: damage, fire rate (also speeds up reloads) and magazine size. Each has 3 levels.
+The REQUISITIONS console is a weapon rack: a card for each gun with a small model of it, its stats and one button (BUY with the price, EQUIP, or EQUIPPED; the equipped gun's card is lit gold). Below them sit REPAIR and the upgrades, with pips showing each upgrade's level. Buy the shotgun and rifle, repair your health, and buy upgrades that apply to every weapon: damage, fire rate (also speeds up reloads) and magazine size. Each has 3 levels.
 
 ## Controls (Quest 2)
 

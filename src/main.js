@@ -613,49 +613,108 @@ function inHopper(p) {
 
 // ---- Shop ----
 const shop = makeConsole(1.0, -1.25, 'REQUISITIONS', 0xffb030);
-const shopScreen = art.makeScreen(0.62, 0.2, 512, 165);
-shopScreen.mesh.position.set(0, 0.2, 0.017);
+const shopScreen = art.makeScreen(0.66, 0.1, 512, 78);
+shopScreen.mesh.position.set(0, 0.255, 0.017);
 shop.deck.add(shopScreen.mesh);
 function price(base) { return Math.round(base * ledger.priceFactor()); }
-const buyButtons = {
-  shotgun: place(shop.deck, art.makeButton(0.3, 0.085, '', () => buy('shotgun'), buttons), -0.17, 0.03),
-  rifle:   place(shop.deck, art.makeButton(0.3, 0.085, '', () => buy('rifle'), buttons), -0.17, -0.07),
-  repair:  place(shop.deck, art.makeButton(0.3, 0.085, '', () => buy('repair'), buttons), -0.17, -0.17),
-};
-const equipButtons = {};
-['pistol', 'shotgun', 'rifle'].forEach((w, i) => {
-  equipButtons[w] = place(shop.deck, art.makeButton(0.3, 0.085, '', () => equip(w), buttons), 0.18, 0.03 - i * 0.1);
+// Weapon rack: one card per gun with a little model of it, its stats and a single BUY / EQUIP button
+const SHOP_GUNS = ['pistol', 'shotgun', 'rifle'];
+const cardGlow = new THREE.MeshBasicMaterial({ color: 0x5a2a10 });
+const cardBack = new THREE.MeshBasicMaterial({ color: 0x1e0f0a });
+const cardGlowOn = new THREE.MeshBasicMaterial({ color: 0xffb030 });
+const shopCards = {};
+SHOP_GUNS.forEach((w, i) => {
+  const x = -0.235 + i * 0.235;
+  const card = new THREE.Group();
+  card.position.set(x, 0.065, 0.016);
+  shop.deck.add(card);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.215, 0.215, 0.004), cardBack);
+  card.add(back);
+  const frame = [];
+  for (const [fw, fh, fx, fy] of [[0.215, 0.006, 0, 0.105], [0.215, 0.006, 0, -0.105], [0.006, 0.215, -0.105, 0], [0.006, 0.215, 0.105, 0]]) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, 0.006), cardGlow);
+    f.position.set(fx, fy, 0.002);
+    card.add(f); frame.push(f);
+  }
+  const label = art.makeScreen(0.2, 0.06, 256, 77);
+  label.mesh.position.set(0, -0.07, 0.004);
+  card.add(label.mesh);
+  const btn = art.makeButton(0.2, 0.07, '', () => shopCardPress(w), buttons);
+  btn.local = true; // equipping is yours; buying asks the host
+  place(shop.deck, btn, x, -0.1);
+  shopCards[w] = { card, frame, label, btn, display: null };
 });
-for (const b of Object.values(equipButtons)) b.local = true; // equipping is your own business
+function shopCardPress(w) {
+  if (G.owned[w]) { equip(w); return; }
+  if (IS_CLIENT()) { net.send({ t: 'buy', item: w }); return; } // the host spends the shared credits
+  buy(w);
+}
+// the gun models are built later in the file, so the little display copies are added once they exist
+function buildShopDisplays() {
+  for (const w of SHOP_GUNS) {
+    const d = models[w].group.clone();
+    d.visible = true;
+    const glowCopies = new Map();                   // display copies glow softly so they read on the dark card
+    d.traverse(o => {
+      o.visible = true;
+      if (!o.isMesh) return;
+      if (!glowCopies.has(o.material)) {
+        const m = o.material.clone();
+        if (m.emissive) m.emissive.copy(m.color).multiplyScalar(0.55).add(new THREE.Color(0x140a06));
+        glowCopies.set(o.material, m);
+      }
+      o.material = glowCopies.get(o.material);
+    });
+    const box3 = new THREE.Box3().setFromObject(d), size = box3.getSize(new THREE.Vector3());
+    d.scale.setScalar(Math.min(0.18 / Math.max(size.z, 0.01), 0.1 / Math.max(size.y, 0.01)));
+    d.rotation.set(0, Math.PI / 2, 0);             // lying on its side, muzzle to the left
+    const holder = new THREE.Group();
+    holder.add(d);
+    const c = new THREE.Box3().setFromObject(holder).getCenter(new THREE.Vector3());
+    d.position.sub(c);
+    holder.position.set(0, 0.035, 0.03);
+    shopCards[w].card.add(holder);
+    shopCards[w].display = holder;
+  }
+}
+const repairBtn = place(shop.deck, art.makeButton(0.165, 0.07, '', () => buy('repair'), buttons), -0.27, -0.235);
+const buyButtons = { repair: repairBtn };
 const upgradeButtons = {};
 ['damage', 'rate', 'mag'].forEach((u, i) => {
-  upgradeButtons[u] = place(shop.deck, art.makeButton(0.21, 0.07, '', () => buyUpgrade(u), buttons), -0.23 + i * 0.23, -0.265);
+  upgradeButtons[u] = place(shop.deck, art.makeButton(0.165, 0.07, '', () => buyUpgrade(u), buttons), -0.09 + i * 0.18, -0.235);
 });
 
 let shopTimer = 0;
 function drawShop() {
   const g = shopScreen.ctx;
-  g.fillStyle = '#080302'; g.fillRect(0, 0, 512, 165);
-  g.textBaseline = 'top';
-  g.fillStyle = '#ffd8c0'; g.font = 'bold 54px monospace';
-  g.fillText(`${G.credits} CR`, 14, 14);
-  g.fillStyle = '#9a6a5a'; g.font = '20px monospace';
-  g.fillText(`SCRAP PAYS x${ledger.payout().toFixed(2)}`, 14, 84);
-  g.fillText(`PRICES   x${ledger.priceFactor().toFixed(2)}`, 14, 112);
-  g.fillStyle = '#7a3a2a'; g.font = 'bold 18px monospace';
-  g.fillText('BUY', 20, 142); g.fillText('EQUIP', 300, 142);
+  g.fillStyle = '#080302'; g.fillRect(0, 0, 512, 78);
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.fillStyle = '#ffd8c0'; g.font = 'bold 40px monospace';
+  g.fillText(`${G.credits} CR`, 14, 40);
+  g.textAlign = 'right'; g.fillStyle = '#9a6a5a'; g.font = '17px monospace';
+  g.fillText(`SCRAP PAYS x${ledger.payout().toFixed(2)}`, 498, 26);
+  g.fillText(`PRICES x${ledger.priceFactor().toFixed(2)}`, 498, 52);
   shopScreen.refresh();
-  for (const w of ['shotgun', 'rifle']) {
-    const owned = G.owned[w];
-    buyButtons[w].set(owned ? `${WEAPONS[w].name} OWNED` : `${WEAPONS[w].name} ${price(WEAPONS[w].price)}`, !owned && G.credits >= price(WEAPONS[w].price));
+  for (const w of SHOP_GUNS) {
+    const c = shopCards[w], spec = WEAPONS[w], owned = !!G.owned[w], on = G.weapon === w, cost = price(spec.price);
+    const l = c.label.ctx;
+    l.fillStyle = '#0c0504'; l.fillRect(0, 0, 256, 77);
+    l.textAlign = 'center'; l.textBaseline = 'middle';
+    l.fillStyle = on ? '#ffcf6a' : '#ffd8c0'; l.font = 'bold 30px monospace';
+    l.fillText(spec.name, 128, 22);
+    l.fillStyle = '#9a6a5a'; l.font = '17px monospace';
+    const kind = spec.pellets > 1 ? `${spec.pellets} PELLETS` : spec.auto ? 'FULL AUTO' : 'SEMI';
+    l.fillText(`${kind}  ${w === 'shotgun' ? 'TUBE' : 'MAG'} ${magSize(w)}`, 128, 56);
+    c.label.refresh();
+    for (const f of c.frame) f.material = on ? cardGlowOn : cardGlow;
+    c.btn.accent = on ? '#3a2a08' : owned ? '#1f3a14' : '#5a1408';
+    c.btn.set(on ? 'EQUIPPED' : owned ? 'EQUIP' : `BUY ${cost}`, on ? false : owned || G.credits >= cost);
   }
-  buyButtons.repair.set(`REPAIR ${price(REPAIR.price)}`, G.health < G.maxHealth && G.credits >= price(REPAIR.price));
-  for (const w of ['pistol', 'shotgun', 'rifle']) {
-    equipButtons[w].set(G.weapon === w ? `> ${WEAPONS[w].name}` : WEAPONS[w].name, G.owned[w] && G.weapon !== w);
-  }
+  repairBtn.set(`REPAIR ${price(REPAIR.price)}`, G.health < G.maxHealth && G.credits >= price(REPAIR.price));
   for (const [u, spec] of Object.entries(UPGRADES)) {
     const lvl = G.upgrades[u], cost = price(spec.base * (lvl + 1));
-    upgradeButtons[u].set(lvl >= spec.max ? `${spec.name} MAX` : `${spec.name}${lvl + 1} ${cost}`, lvl < spec.max && G.credits >= cost);
+    const pips = '▮'.repeat(lvl) + '▯'.repeat(spec.max - lvl);
+    upgradeButtons[u].set(lvl >= spec.max ? `${spec.name} ${pips}` : `${spec.name} ${pips} ${cost}`, lvl < spec.max && G.credits >= cost);
   }
 }
 
@@ -977,6 +1036,7 @@ function buildRifle() {
 }
 
 const models = { pistol: buildPistol(), shotgun: buildShotgun(), rifle: buildRifle() };
+buildShopDisplays();
 for (const [name, m] of Object.entries(models)) { m.group.visible = name === G.weapon; gunKick.add(m.group); }
 
 const flash = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -3230,6 +3290,7 @@ function hostMessage(pid, m) {
       break;
     }
     case 'press': { const b = buttons[m.i]; if (b) { actingPlayer = pid; b.onPress(); actingPlayer = null; } break; }
+    case 'buy': if (WEAPONS[m.item]) remoteBuy(pid, m.item); break;
     case 'hit': { const en = enemyById(m.id); if (en) damageEnemy(en, m.d, !!m.w); break; }
     case 'shot': remoteShot(m); net.send(m, pid); break;
     case 'hold': {
@@ -3691,7 +3752,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
