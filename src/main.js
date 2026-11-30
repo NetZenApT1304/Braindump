@@ -62,7 +62,7 @@ const G = {
   wave: 0, credits: 0, health: 100, maxHealth: 100,
   owned: { pistol: true, shotgun: false, rifle: false }, weapon: 'pistol',
   enemies: [], scraps: [], spawnQueue: [], spawnTimer: 0, speedMul: 1, waveTime: 0,
-  entry: '', killTimes: [], damageFlash: 0, idleTime: 0, holstered: false, bag: [], lastHurtT: -99, regenFlash: 0,
+  lastScan: '', killTimes: [], damageFlash: 0, idleTime: 0, holstered: false, bag: [], lastHurtT: -99, regenFlash: 0,
   guns: freshGuns(), kick: 0, bloom: 0, cycleAnim: 0, twoHanded: false, upgrades: { damage: 0, rate: 0, mag: 0 },
   projectiles: [], offer: null, dare: null, boss: null,
   waveStats: freshWaveStats(), stats: freshStats(),
@@ -351,26 +351,93 @@ function updateEye(dt, t) {
 }
 
 // =====================================================================
-// In-world UI: keypad terminal, hopper and shop
+// In-world UI: wave control console, hopper and shop
 // =====================================================================
 const buttons = [];
 
-function makeConsole(x, z) {
+// Console stands: a bolted plinth, a vented column with cable conduits, and a hooded, framed control deck.
+const consoleSteel = art.lit({ color: 0x5a524c, roughness: 0.4, metalness: 0.85 });
+const consoleHazard = art.lit({ color: 0xc89a1a, roughness: 0.7, metalness: 0.2 });
+const consoleBlack = art.lit({ color: 0x141010, roughness: 0.8, metalness: 0.3 });
+const consoleCable = art.lit({ color: 0x1a1414, roughness: 0.9, metalness: 0.1 });
+function makeConsole(x, z, title, accent) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   group.lookAt(0, 0, 0);
   scene.add(group);
-  // The stand stays below and behind the tilted panel so it never covers buttons
-  const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.3), darkMetal);
-  pedestal.position.set(0, 0.4, -0.05);
-  group.add(pedestal);
+  const glow = new THREE.MeshBasicMaterial({ color: accent });
+  const add = (geo, mat, px, py, pz, parent = group) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); parent.add(m); return m; };
+  const bx = (w, h, d, px, py, pz, mat, parent) => add(new THREE.BoxGeometry(w, h, d), mat, px, py, pz, parent);
+  // Everything below stays under and behind the tilted deck, so it never covers a button
+  // plinth: bolted to the floor, with a hazard-striped kick plate
+  bx(0.7, 0.07, 0.48, 0, 0.035, -0.04, darkMetal);
+  bx(0.64, 0.025, 0.42, 0, 0.082, -0.04, consoleSteel);
+  for (const [bxp, bzp] of [[-0.31, 0.17], [0.31, 0.17], [-0.31, -0.25], [0.31, -0.25]]) {
+    add(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 6), consoleSteel, bxp, 0.08, bzp);
+  }
+  for (let i = 0; i < 9; i++) bx(0.045, 0.05, 0.006, -0.28 + i * 0.07, 0.037, 0.203, i % 2 ? consoleBlack : consoleHazard);
+  // column: tapered body with a recessed vent panel and a status light strip
+  const col = add(new THREE.CylinderGeometry(0.17, 0.22, 0.72, 4, 1).rotateY(Math.PI / 4), darkMetal, 0, 0.455, -0.07);
+  col.scale.set(1, 1, 0.7);
+  bx(0.2, 0.42, 0.02, 0, 0.42, 0.06, consoleBlack);                                  // vent panel
+  for (let i = 0; i < 9; i++) bx(0.18, 0.012, 0.012, 0, 0.25 + i * 0.042, 0.072, consoleSteel); // vent slats
+  bx(0.012, 0.42, 0.006, -0.12, 0.42, 0.062, glow);                                  // light strips either side
+  bx(0.012, 0.42, 0.006, 0.12, 0.42, 0.062, glow);
+  // nameplate
+  const plate = art.makeScreen(0.26, 0.055, 256, 54);
+  plate.ctx.fillStyle = '#1a0806'; plate.ctx.fillRect(0, 0, 256, 54);
+  plate.ctx.strokeStyle = '#' + new THREE.Color(accent).getHexString(); plate.ctx.lineWidth = 4; plate.ctx.strokeRect(3, 3, 250, 48);
+  plate.ctx.fillStyle = '#ffd8b0'; plate.ctx.font = 'bold 26px monospace'; plate.ctx.textAlign = 'center'; plate.ctx.textBaseline = 'middle';
+  plate.ctx.fillText(title, 128, 28);
+  plate.refresh();
+  plate.mesh.position.set(0, 0.7, 0.066);
+  group.add(plate.mesh);
+  // cable conduits up both sides, with clamps
+  for (const side of [-1, 1]) {
+    add(new THREE.CylinderGeometry(0.018, 0.018, 0.74, 8), consoleSteel, side * 0.235, 0.46, -0.1);
+    for (const cy of [0.2, 0.46, 0.72]) bx(0.05, 0.02, 0.05, side * 0.235, cy, -0.1, consoleBlack);
+  }
+  // cable bundle drooping from the back of the deck to the floor
+  for (const [cx, sag] of [[-0.12, 0.05], [0.05, 0.09], [0.16, 0.03]]) {
+    const curve = new THREE.CatmullRomCurve3([[cx, 1.0, -0.2], [cx + 0.02, 0.7, -0.3 - sag], [cx, 0.3, -0.34 - sag], [cx - 0.02, 0.05, -0.3]].map(([a, b, c]) => new THREE.Vector3(a, b, c)));
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.012, 5), consoleCable));
+  }
+  // neck holding the deck
+  const neck = bx(0.24, 0.3, 0.16, 0, 0.92, -0.08, darkMetal);
+  neck.rotation.x = -0.25;
+  // the control deck
   const deck = new THREE.Group();
   deck.position.set(0, 1.1, 0.06);
   deck.rotation.x = -0.55;
   group.add(deck);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.64, 0.03), darkMetal);
-  deck.add(back);
-  return { group, deck };
+  bx(0.74, 0.64, 0.03, 0, 0, 0, darkMetal, deck);                                    // face plate
+  bx(0.7, 0.6, 0.09, 0, 0, -0.06, consoleSteel, deck);                               // back shell
+  bx(0.4, 0.3, 0.02, 0, 0, -0.112, consoleBlack, deck);                              // service hatch
+  for (const [hx, hy] of [[-0.18, 0.13], [0.18, 0.13], [-0.18, -0.13], [0.18, -0.13]]) bx(0.016, 0.016, 0.01, hx, hy, -0.124, consoleSteel, deck);
+  // frame around the face (outside the button area)
+  bx(0.8, 0.03, 0.04, 0, 0.335, 0.01, consoleSteel, deck);
+  bx(0.8, 0.03, 0.04, 0, -0.335, 0.01, consoleSteel, deck);
+  bx(0.03, 0.7, 0.04, -0.385, 0, 0.01, consoleSteel, deck);
+  bx(0.03, 0.7, 0.04, 0.385, 0, 0.01, consoleSteel, deck);
+  for (const [fx, fy] of [[-0.385, 0.335], [0.385, 0.335], [-0.385, -0.335], [0.385, -0.335]]) {
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.012, 6).rotateX(Math.PI / 2), consoleSteel, fx, fy, 0.034, deck);
+  }
+  // hood over the top edge, with a light strip shining down on the panel
+  const hood = bx(0.84, 0.025, 0.16, 0, 0.36, 0.07, consoleSteel, deck);
+  hood.rotation.x = 0.35;
+  bx(0.7, 0.008, 0.012, 0, 0.343, 0.11, glow, deck);
+  // grab handles on the sides
+  for (const side of [-1, 1]) {
+    bx(0.02, 0.32, 0.02, side * 0.43, 0, 0.04, consoleBlack, deck);
+    bx(0.04, 0.02, 0.02, side * 0.415, 0.15, 0.04, consoleSteel, deck);
+    bx(0.04, 0.02, 0.02, side * 0.415, -0.15, 0.04, consoleSteel, deck);
+  }
+  // beacon on top
+  add(new THREE.CylinderGeometry(0.03, 0.035, 0.03, 10), consoleBlack, 0.3, 0.39, 0.02, deck);
+  const beacon = add(new THREE.CylinderGeometry(0.022, 0.026, 0.04, 10), glow, 0.3, 0.42, 0.02, deck);
+  bake(group, [deck, plate.mesh]);
+  bake(deck, [beacon]);
+  return { group, deck, beacon };
 }
 
 function place(deck, btn, x, y) {
@@ -379,69 +446,46 @@ function place(deck, btn, x, y) {
   return btn;
 }
 
-// ---- Keypad terminal ----
-const terminal = makeConsole(-1.0, -1.25);
-const termScreen = art.makeScreen(0.62, 0.2, 512, 165);
-termScreen.mesh.position.set(0, 0.2, 0.017);
+// ---- Wave control: status screen, start button and the Ledger's wagers ----
+const terminal = makeConsole(-1.0, -1.25, 'WAVE CONTROL', 0xff5a1a);
+const termScreen = art.makeScreen(0.66, 0.3, 512, 233);
+termScreen.mesh.position.set(0, 0.14, 0.017);
 terminal.deck.add(termScreen.mesh);
-let termMessage = 'ENTER SCRAP CODE';
+let termMessage = 'FEED SCRAP TO THE CHUTE';
 let termColor = '#ffb38a';
 function setTermMessage(msg, color = '#ffb38a') { termMessage = msg; termColor = color; drawTerminal(); }
 function drawTerminal() {
   const g = termScreen.ctx;
-  g.fillStyle = '#080302'; g.fillRect(0, 0, 512, 165);
-  g.fillStyle = '#7a3a2a'; g.font = 'bold 18px monospace'; g.textBaseline = 'top';
-  g.fillText(`WAVE ${G.wave}   HP ${Math.ceil(G.health)}   CR ${G.credits}`, 14, 10);
-  g.fillStyle = '#ffd8c0'; g.font = 'bold 60px monospace';
-  const shown = (G.entry + '_____').slice(0, 5).split('').join(' ');
-  g.fillText(shown, 14, 42);
+  g.fillStyle = '#080302'; g.fillRect(0, 0, 512, 233);
+  g.strokeStyle = '#3a1208'; g.lineWidth = 2;
+  for (let y = 60; y < 233; y += 58) { g.beginPath(); g.moveTo(10, y); g.lineTo(502, y); g.stroke(); }
+  g.textBaseline = 'top'; g.textAlign = 'left';
+  g.fillStyle = '#7a3a2a'; g.font = 'bold 18px monospace';
+  g.fillText('TITHE RECLAMATION  //  WAVE CONTROL', 14, 12);
+  g.fillStyle = '#9a6a5a'; g.font = '16px monospace';
+  g.fillText('WAVE', 14, 72); g.fillText('HEALTH', 186, 72); g.fillText('CREDITS', 358, 72);
+  g.fillStyle = '#ffd8c0'; g.font = 'bold 34px monospace';
+  g.fillText(String(G.wave), 14, 92);
+  g.fillStyle = G.health < 35 ? '#ff5a3a' : '#ffd8c0';
+  g.fillText(String(Math.ceil(Math.max(0, G.health))), 186, 92);
+  g.fillStyle = '#ffcf6a';
+  g.fillText(String(G.credits), 358, 92);
   g.fillStyle = termColor; g.font = 'bold 22px monospace';
-  g.fillText(termMessage, 14, 124);
+  g.fillText(termMessage, 14, 140);
+  g.fillStyle = '#6a3a2a'; g.font = '15px monospace';
+  g.fillText(G.lastScan ? `LAST SCANNED  ${G.lastScan}` : 'CHUTE SCANNER READY', 14, 196);
   termScreen.refresh();
 }
-
-const keyLayout = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'ENT'];
-keyLayout.forEach((k, i) => {
-  const col = i % 3, row = Math.floor(i / 3);
-  const btn = art.makeButton(0.082, 0.082, k, () => pressKey(k), buttons);
-  if (k === 'ENT') btn.accent = '#1f3a14';
-  if (k === 'CLR') btn.accent = '#3a1a0a';
-  btn.draw();
-  place(terminal.deck, btn, -0.27 + col * 0.092, 0.035 - row * 0.092);
-});
-const startBtn = place(terminal.deck, art.makeButton(0.26, 0.13, 'START WAVE', () => startWave(), buttons), 0.18, -0.02);
+const startBtn = place(terminal.deck, art.makeButton(0.44, 0.12, 'START WAVE', () => startWave(), buttons), 0, -0.11);
 startBtn.accent = '#5a1408'; startBtn.draw();
 // Wager buttons appear when the Ledger offers a dare
-const acceptBtn = place(terminal.deck, art.makeButton(0.125, 0.08, 'ACCEPT', () => answerDare(true), buttons), 0.115, -0.17);
-const declineBtn = place(terminal.deck, art.makeButton(0.125, 0.08, 'DECLINE', () => answerDare(false), buttons), 0.245, -0.17);
+const acceptBtn = place(terminal.deck, art.makeButton(0.2, 0.075, 'ACCEPT', () => answerDare(true), buttons), -0.115, -0.245);
+const declineBtn = place(terminal.deck, art.makeButton(0.2, 0.075, 'DECLINE', () => answerDare(false), buttons), 0.115, -0.245);
 acceptBtn.accent = '#1f3a14'; acceptBtn.draw();
 function showWagerButtons(on) { acceptBtn.mesh.visible = declineBtn.mesh.visible = on; }
 showWagerButtons(false);
 
-function pressKey(k) {
-  if (k === 'CLR') { G.entry = ''; setTermMessage('ENTER SCRAP CODE'); return; }
-  if (k === 'ENT') { submitCode(); return; }
-  if (G.entry.length < 5) G.entry += k;
-  drawTerminal();
-}
-
-function submitCode() {
-  const code = G.entry;
-  G.entry = '';
-  const s = G.scraps.find(sc => sc.code === code);
-  if (!s) {
-    setTermMessage('UNKNOWN CODE', '#ff5a3a');
-    tone(140, 0.3, 0.15, 'sawtooth');
-    ledger.observe('badCode');
-    return;
-  }
-  if (s.logged) { setTermMessage('ALREADY LOGGED', '#ffcf6a'); return; }
-  logScrap(s);
-  setTermMessage(`LOGGED ${code}: FEED HOPPER`, '#6aff8a');
-  tone(660, 0.08, 0.12); setTimeout(() => tone(990, 0.12, 0.12), 90);
-  ledger.observe('registered', { code });
-}
-// Mark a piece as logged (green label). The keypad does it, and so does the chute's scanner.
+// Mark a piece as logged (green label): the chute's scanner does it as scrap drops in.
 function logScrap(s) {
   if (s.logged) return;
   s.logged = true;
@@ -497,7 +541,7 @@ function inHopper(p) {
 }
 
 // ---- Shop ----
-const shop = makeConsole(1.0, -1.25);
+const shop = makeConsole(1.0, -1.25, 'REQUISITIONS', 0xffb030);
 const shopScreen = art.makeScreen(0.62, 0.2, 512, 165);
 shopScreen.mesh.position.set(0, 0.2, 0.017);
 shop.deck.add(shopScreen.mesh);
@@ -2083,6 +2127,7 @@ function removeScrap(s) {
 function feedHopper(s) {
   if (hatch.open < 0.3) { rejectScrap(s); return; }
   {
+    G.lastScan = s.code;
     if (!s.logged) {                                   // the chute scans it on the way in
       logScrap(s);
       tone(1500, 0.05, 0.08, 'square');
@@ -2391,7 +2436,7 @@ function restart() {
   clearProjectiles();
   Object.assign(G, {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
-    owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], entry: '',
+    owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], lastScan: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
     offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false, lastHurtT: -99,
   });
@@ -2402,7 +2447,7 @@ function restart() {
   showWagerButtons(false);
   equip('pistol');
   startBtn.set('START WAVE', true);
-  setTermMessage('ENTER SCRAP CODE');
+  setTermMessage('FEED SCRAP TO THE CHUTE');
   ledger.greet();
 }
 
@@ -2962,10 +3007,7 @@ function desktopClick(cx, cy, shift = false) {
 }
 window.addEventListener('keydown', (e) => {
   if (renderer.xr.isPresenting) return;
-  if (/^[0-9]$/.test(e.key)) pressKey(e.key);
-  else if (e.key === 'Enter') pressKey('ENT');
-  else if (e.key === 'Backspace') pressKey('CLR');
-  else if (e.key === 'r' || e.key === 'R') quickReload();
+  if (e.key === 'r' || e.key === 'R') quickReload();
   else if (e.key === 'h' || e.key === 'H') toggleHolster();
   else if ((e.key === 'f' || e.key === 'F') && IS_CLIENT()) net.send({ t: 'feedbag' });
   else if (e.key === 'f' || e.key === 'F') {
@@ -3099,7 +3141,7 @@ function snapshot() {
   for (const [pid, r] of remotes) pl.push([pid, r.pose ?? null, Math.ceil(r.health), r.dead ? 1 : 0]);
   return {
     t: 's', e, s, pl, pr: G.projectiles.map(p => R3(p.mesh.position)),
-    w: { st: G.state, wv: G.wave, cr: G.credits, wt: +G.waveTime.toFixed(1), en: G.entry, tm: termMessage, tc: termColor,
+    w: { st: G.state, wv: G.wave, cr: G.credits, wt: +G.waveTime.toFixed(1), en: G.lastScan, tm: termMessage, tc: termColor,
       sb: [startBtn.label, startBtn.enabled], of: G.offer ? 1 : 0, map: map.getNet() },
   };
 }
@@ -3265,7 +3307,7 @@ function applySnapshot(m) {
     if (w.st !== 'gameover' || G.state === 'gameover') G.state = w.st;
     G.wave = w.wv; G.credits = w.cr; G.waveTime = w.wt;
   }
-  if (w.en !== G.entry) { G.entry = w.en; drawTerminal(); }
+  if (w.en !== G.lastScan) { G.lastScan = w.en; drawTerminal(); }
   if (w.tm !== termMessage || w.tc !== termColor) setTermMessage(w.tm, w.tc);
   startBtn.set(w.sb[0], w.sb[1]);
   showWagerButtons(!!w.of);
@@ -3436,7 +3478,7 @@ function leaveMenu() {
   menu.visible = false;
   for (const list of Object.values(menuBtns)) for (const b of list) b.mesh.visible = false;
   if (G.state === 'menu') G.state = 'intermission';
-  if (!IS_CLIENT()) { startBtn.set('START WAVE', true); setTermMessage('ENTER SCRAP CODE'); }
+  if (!IS_CLIENT()) { startBtn.set('START WAVE', true); setTermMessage('FEED SCRAP TO THE CHUTE'); }
   tone(220, 0.3, 0.12, 'triangle', 660);
 }
 function hostGame() {
@@ -3576,7 +3618,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, submitCode, pressKey, feedHopper, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),

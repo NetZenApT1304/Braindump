@@ -26,7 +26,7 @@ The story is told through the zones themselves (the foreman's booth, the casting
 
 Three zones joined in a loop by corridors, so there's always more than one way round:
 
-- **The Pit:** the hub, with the keypad terminal, hopper, shop and the Ledger's eye. Catwalk ring overhead, pistons, turning gears, hanging chains, crate stacks for cover, and lava channels in the floor.
+- **The Pit:** the hub, with the wave control console, hopper, shop and the Ledger's eye. Catwalk ring overhead, pistons, turning gears, hanging chains, crate stacks for cover, and lava channels in the floor.
 - **The Foundry (north):** furnaces, a hanging crucible pouring molten metal, a conveyor belt, pillars, and a lava channel you cross on two bridges.
 - **The Scrapyard (east):** scrap piles and crushed blocks for cover, a turning crane, flickering lamps and a flood pit.
 - **Corridors:** north (Pit to Foundry), east (Pit to Scrapyard) and a back corridor (Foundry to Scrapyard), each with a blast door.
@@ -73,15 +73,15 @@ Buy the shotgun and rifle, repair your health, and buy upgrades that apply to ev
 | Press terminal or shop buttons | Point at the button and pull the trigger |
 | Grab scrap | Reach it with your hand (it glows brighter when in reach) and squeeze grip |
 | Throw scrap | Swing and let go of grip. Loose scrap floats back up to hand height once it settles |
-| Sell scrap | Bring it to the hopper and drop or throw it in. The hatch slides open as scrap comes near, and a scanner in the chute reads the barcode as it falls through. Typing a code on the keypad still works if you want to log a piece early |
+| Sell scrap | Bring it to the hopper and drop or throw it in. The hatch slides open as scrap comes near, and a scanner in the chute reads the barcode as it falls through. |
 | Holster / draw your gun | Move your right hand to your right hip and squeeze grip. While holstered your right hand is free to grab and throw, and the trigger presses buttons |
 | Store scrap in your satchel | Hold scrap over your shoulder (behind your head) and let go. Holds 8 |
 | Take scrap out of your satchel | Reach over your shoulder and squeeze grip: the most recent piece comes out |
 | Walk | Left thumbstick, in the direction you're looking |
 | Turn | Flick the right thumbstick left or right |
-| Accept or decline a wager | ACCEPT / DECLINE on the keypad terminal |
+| Accept or decline a wager | ACCEPT / DECLINE on the wave control console |
 
-The three guns: a heavy pistol with a ported slide, compensator, under-barrel light and glowing night sights; a riot pump shotgun with a vented heat shield, spare shells on a side saddle and a ghost-ring sight; and a battle rifle with a red-dot optic, ribbed handguard, angled foregrip and adjustable stock. Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
+The two consoles in the Pit stand on bolted, hazard-striped plinths with vented columns, cable conduits and hooded control decks. WAVE CONTROL shows wave, health, credits and the last scanned barcode, and holds START WAVE and the Ledger's wagers; REQUISITIONS is the shop. The three guns: a heavy pistol with a ported slide, compensator, under-barrel light and glowing night sights; a riot pump shotgun with a vented heat shield, spare shells on a side saddle and a ghost-ring sight; and a battle rifle with a red-dot optic, ribbed handguard, angled foregrip and adjustable stock. Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
 
 Your stats (health, credits, wave, ammo as magazine + chamber, and every barcode in your satchel, green once logged) are on a watch on your left wrist. Scrap in the satchel is safe: it isn't lost when the next wave starts and scavengers can't steal it. On a computer: click scrap to send it into the chute, shift-click to bag it, F feeds everything in the satchel to the hopper, H holsters. Scrap still lying around when you start the next wave is lost, and the Ledger notices. The arena turns redder and louder as the Ledger gets angrier, and a heartbeat plays when your health is low. Health regenerates: after 6 seconds without taking damage it climbs back about 3 HP per second, up to full, and the watch shows + REGEN while it does (in co-op too).
 
