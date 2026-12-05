@@ -302,15 +302,17 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   // A slim shelf on the wall over the desk holds both of the foreman's logs
   {
     const sx = 9.62, sy = 1.36;
-    put(box(0.15, 0.018, 0.7), paleMetal, sx, sy - 0.009, -23.8);                                     // plank
-    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 - 0.346);                                // end lips
-    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 + 0.346);
-    for (const z of [-24.05, -23.55]) {
+    put(box(0.15, 0.018, 0.9), paleMetal, sx, sy - 0.009, -23.8);                                     // plank
+    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 - 0.446);                                // end lips
+    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 + 0.446);
+    for (const z of [-24.15, -23.45]) {
       put(box(0.006, 0.09, 0.012), M.steel, 9.695, sy - 0.055, z);                                        // flat bracket on the wall
       put(box(0.12, 0.006, 0.012).rotateZ(-0.6), M.steel, 9.64, sy - 0.05, z);                            // thin strut under the plank
     }
-    notebook(LOGS[1], sx, sy, -23.98, FACE.nx, 'shelf', Math.PI / 2 - 0.06);
-    notebook(LOGS[2], sx, sy, -23.6, FACE.nx, 'shelf', Math.PI / 2 + 0.08);
+    notebook(LOGS[0], sx, sy, -24.07, FACE.nx, 'shelf', Math.PI / 2 + 0.05);                          // the official notice he was handed
+    notebook(LOGS[1], sx, sy, -23.8, FACE.nx, 'shelf', Math.PI / 2 - 0.06);
+    notebook(LOGS[2], sx, sy, -23.53, FACE.nx, 'shelf', Math.PI / 2 + 0.08);
+    notebook(LOGS[5], 9.15, 0.75, -23.85, FACE.nx, 'desk', 0.5);                                         // a printout he pulled of its system log
   }
 
   // Casting molds
@@ -429,14 +431,12 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   decal('debt', 1.39, 1.75, -20.0, FACE.nx, 1.6, 0.8);
   decal('to_foundry', 1.39, 2.6, -12.8, FACE.nx, 1.1, 0.55);
   decal('to_pit', -1.39, 2.6, -21.4, FACE.px, 1.1, 0.55);
-  notebook(LOGS[0], 1.1, 0.8, -15.1, FACE.nx, 'crate');
   // East (Pit to Scrapyard)
   decal('to_yard', 13.2, 2.6, -1.39, FACE.pz, 1.1, 0.55);
   decal('g_books', 19.6, 1.6, 1.39, FACE.nz, 2.6, 1.3);
   decal('hands', 20.8, 1.2, -1.39, FACE.pz, 1.6, 0.8);
   // Back corridor (Foundry to Scrapyard)
   decal('no_unit', 12.8, 1.8, -29.11, FACE.nz, 1.2, 0.6);
-  notebook(LOGS[5], 23.4, 0.8, -31.6, FACE.pz, 'crate');
   decal('tally', 27.11, 1.5, -20, FACE.px, 1.6, 0.8);
   decal('g_waste', 29.89, 1.9, -15, FACE.nx, 2.4, 1.2);
   decal('value', 29.89, 1.75, -24.5, FACE.nx, 1.6, 0.8);
