@@ -313,18 +313,13 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
     notebook(LOGS[2], sx, sy, -23.6, FACE.nx, 'shelf', Math.PI / 2 + 0.08);
   }
 
-  // Casting molds and half-made husks
+  // Casting molds
   put(box(3.4, 0.8, 1.0), M.metal, -3.9, 0.4, -32.6, 0, 0, 0, true);
   addBox(-5.6, -2.2, -33.1, -32.1, 1.2);
   for (const x of [-5.0, -3.9, -2.8]) {
     put(box(0.6, 0.18, 0.85), paleMetal, x, 0.89, -32.6);                                            // open mold
     put(box(0.4, 0.06, 0.55), M.metal, x, 0.99, -32.5);                                              // torso cavity
     put(cylY(0.13, 0.06, 10), M.metal, x, 0.99, -32.92);                                             // head socket
-  }
-  for (const [x, lean] of [[-5.9, 0.25], [-2.0, -0.2]]) {                                            // unfinished husks leaning on the rack
-    put(box(0.42, 0.7, 0.24), paleMetal, x, 1.0, -32.3, 0, lean, 0);
-    put(new THREE.SphereGeometry(0.15, 8, 6), paleMetal, x, 1.5, -32.3 - lean * 0.4);
-    put(box(0.08, 0.6, 0.08), paleMetal, x - 0.28, 0.9, -32.25, 0, lean, 0.2);
   }
   // Work suits hanging over the conveyor
   for (const z of [-31.2, -30.2, -29.2, -28.2]) {
