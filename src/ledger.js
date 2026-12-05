@@ -100,7 +100,7 @@ const LINES = {
   dare_lost: ['You lost the wager. I am taking {reward} credits. Thank you.', 'Failed. {reward} credits returned to their rightful owner.'],
   order_vent: [
     'Foundry pressure is climbing. Open the three relief valves before it blows.',
-    'The furnaces are choking. Vent them, or swim.',
+    'The furnaces are choking. Vent them, or burn with them.',
     'Pressure fault in the Foundry. Turn the valves. Quickly, unit.',
   ],
   order_done: [
@@ -111,7 +111,7 @@ const LINES = {
   order_failed: [
     'Too slow. The Foundry goes up, and you with it.',
     'You let it blow. Everything burns now, and I am billing your remains.',
-    'Pressure exceeded. Consider this a lesson in punctuality.',
+    'Pressure exceeded. A final lesson in punctuality.',
   ],
   boss_intro: [
     'Wave {n}. An auditor, built for you. It does not care for your {weapon}.',
