@@ -55,6 +55,12 @@ Every enemy is a detailed, rigged model (flesh, ribs, metal plating, bone claws,
 - **Scavenger:** a tall, bird-legged scuttler with a lantern eye, long grabber arms and a basket on its back. Grabs loose scrap and runs for a gate. Kill it to get the scrap back.
 - **The Auditor (boss, every 5 waves):** built to resist your favourite weapon. Shoot its glowing core for triple damage. It summons crawlers and fires volleys, and drops a pile of gold scrap.
 
+## Work orders
+
+From wave 3 on, the Ledger sometimes stops mid-wave and issues a work order: **vent the Foundry**. A klaxon sounds, the Foundry door opens, and WAVE CONTROL and your watch show the order, how many valves are open and an 80-second countdown (red in the last 15 seconds). Three red relief valves are on the Foundry walls: **A** on the east wall by the side door, and **B** and **C** in the far corners behind the furnaces, across the lava bridges. Each one has a pressure gauge whose needle climbs as time runs out, a blinking lamp, and steam leaking from the gland.
+
+Grab a wheel's rim and crank it anticlockwise. It ratchets, so let go and re-grab to keep turning, like a real valve. One and a half turns opens it: the lamp goes green and steam blasts out of the nozzle on top. Open all three in time and the Ledger pays a bonus (40 + 15 × wave). Run out of time and the Foundry blows: anyone inside takes 20 damage and the Works floods with lava until the wave ends. The wave isn't over until the order is settled. In co-op anyone can turn any valve. On a computer, click a wheel to crank it a quarter turn.
+
 ## Shop
 
 The REQUISITIONS console is a weapon rack: a card for each gun with a small model of it, its stats and one button (BUY with the price, EQUIP, or EQUIPPED; the equipped gun's card is lit gold). Below them sit REPAIR and the upgrades, with pips showing each upgrade's level. Buy the shotgun and rifle, repair your health, and buy upgrades that apply to every weapon: damage, fire rate (also speeds up reloads) and magazine size. Each has 3 levels.
@@ -81,6 +87,7 @@ The REQUISITIONS console is a weapon rack: a card for each gun with a small mode
 | Walk | Left thumbstick, in the direction you're looking |
 | Turn | Flick the right thumbstick left or right |
 | Accept or decline a wager | ACCEPT / DECLINE on the wave control console |
+| Open a relief valve (work order) | Grab the wheel's rim and crank anticlockwise; let go and re-grab to keep turning |
 
 The two consoles in the Pit stand on bolted, hazard-striped plinths with vented columns, cable conduits and hooded control decks. WAVE CONTROL shows wave, health, credits and the last scanned barcode, and holds START WAVE and the Ledger's wagers; REQUISITIONS is the shop. The three guns: a heavy pistol with a ported slide, compensator, under-barrel light and glowing night sights; a riot pump shotgun with a vented heat shield, spare shells on a side saddle and a ghost-ring sight; and a battle rifle with a red-dot optic, ribbed handguard, angled foregrip and adjustable stock. Guns work like the real thing: a round sits in the chamber, so a full pistol is 10+1. Fire a magazine dry and the slide locks back. Spent brass and shells eject and bounce on the floor. Your hands are gloves that follow your grip and trigger fingers.
 

@@ -827,5 +827,7 @@ export function buildMap(scene) {
       flooded = !!n.f;
     },
     get flooded() { return flooded; },
+    openDoor(name) { for (const d of doors) if (d.name === name) d.sealed = false; },
+    flood() { flooded = true; },          // a failed work order: the Works floods until the wave ends
   };
 }

@@ -568,7 +568,11 @@ function drawTerminal() {
   g.fillStyle = termColor; g.font = 'bold 22px monospace';
   g.fillText(termMessage, 14, 140);
   g.fillStyle = '#6a3a2a'; g.font = '15px monospace';
-  g.fillText(G.lastScan ? `LAST SCANNED  ${G.lastScan}` : 'CHUTE SCANNER READY', 14, 196);
+  if (G.order) {
+    const done = valves.filter(v => valveProgress(v) >= 1).length, secs = Math.max(0, Math.ceil(G.order.t));
+    g.fillStyle = secs <= 15 && Math.floor(clock.elapsedTime * 2) % 2 ? '#ff5a3a' : '#ffcf6a'; g.font = 'bold 18px monospace';
+    g.fillText(`WORK ORDER  VENT FOUNDRY  ${done}/3  ${secs}s`, 14, 194);
+  } else g.fillText(G.lastScan ? `LAST SCANNED  ${G.lastScan}` : 'CHUTE SCANNER READY', 14, 196);
   termScreen.refresh();
 }
 const startBtn = place(terminal.deck, art.makeButton(0.44, 0.12, 'START WAVE', () => startWave(), buttons), 0, -0.11);
@@ -2528,6 +2532,271 @@ function flyScrap(s, dt) {
   if (s.rest > 0.8) { s.flying = false; s.rest = 0; }
 }
 
+
+// =====================================================================
+// Work orders: the Ledger orders you to vent the Foundry mid-wave
+// =====================================================================
+// Three relief valves in the Foundry. Grab a wheel's rim and crank it anticlockwise (lefty-loosey);
+// it ratchets, so let go and re-grab to keep turning. Open all three before the timer runs out or the
+// Works floods with lava for the rest of the wave.
+const ORDER_TIME = 80;                  // seconds to vent all three
+const VALVE_TURN = Math.PI * 3;         // one and a half turns opens a valve
+const VALVE_SPOTS = [                   // x, z, which way the wheel faces, label
+  [9.68, -27, -Math.PI / 2, 'A'],       // east wall, near the side door
+  [8.65, -39.68, 0, 'B'],               // north-east corner, over the lava bridge
+  [-8.65, -39.68, 0, 'C'],              // north-west corner, over the other bridge
+];
+const valveRed = art.lit({ color: 0x9a1c10, roughness: 0.55, metalness: 0.5 });
+const steamTex = art.glowTexture('rgba(235,225,215,0.75)');
+const valves = VALVE_SPOTS.map(([x, z, yaw, tag], i) => {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = yaw;
+  scene.add(g);
+  const bx = (w, h, d, px, py, pz, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(px, py, pz); g.add(m); return m; };
+  const cyl = (r, len, px, py, pz, mat, rx = 0, seg = 12) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat); m.position.set(px, py, pz); m.rotation.x = rx; g.add(m); return m; };
+  // wall plate with hazard trim
+  bx(0.8, 1.9, 0.05, 0, 1.35, 0.025, darkMetal);
+  for (let k = 0; k < 8; k++) bx(0.1, 0.06, 0.012, -0.35 + k * 0.1, 2.27, 0.055, k % 2 ? consoleBlack : consoleHazard);
+  // main pipe up the wall, through the valve body, out the top to a steam nozzle
+  cyl(0.075, 1.05, 0, 0.525, 0.14, consoleSteel);
+  cyl(0.075, 1.5, 0, 2.07, 0.14, consoleSteel);
+  for (const y of [0.15, 1.02, 1.42, 2.6]) {
+    cyl(0.1, 0.04, 0, y, 0.14, consoleBlack);                                  // flanges
+    for (let k = 0; k < 4; k++) { const a = (k / 4) * Math.PI * 2 + 0.4; cyl(0.012, 0.05, Math.cos(a) * 0.085, y, 0.14 + Math.sin(a) * 0.085, consoleSteel, 0, 6); }
+  }
+  cyl(0.05, 0.14, 0, 2.86, 0.14, consoleBlack);
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.045, 0.1, 10), consoleSteel);
+  nozzle.position.set(0, 2.97, 0.14); g.add(nozzle);
+  bx(0.26, 0.3, 0.24, 0, 1.22, 0.16, consoleSteel);                            // valve body
+  bx(0.3, 0.04, 0.28, 0, 1.39, 0.16, consoleBlack);
+  bx(0.3, 0.04, 0.28, 0, 1.05, 0.16, consoleBlack);
+  cyl(0.03, 0.2, 0, 1.22, 0.36, consoleSteel, Math.PI / 2);                   // stem out to the wheel
+  // pressure gauge
+  cyl(0.1, 0.05, 0, 1.78, 0.1, consoleBlack, Math.PI / 2, 16);
+  cyl(0.02, 0.18, 0, 1.6, 0.1, consoleSteel);
+  bx(0.06, 0.06, 0.06, 0.24, 1.78, 0.08, consoleBlack);                        // lamp housing
+  const label = art.makeScreen(0.5, 0.125, 256, 64);
+  label.ctx.fillStyle = '#140605'; label.ctx.fillRect(0, 0, 256, 64);
+  label.ctx.strokeStyle = '#c89a1a'; label.ctx.lineWidth = 4; label.ctx.strokeRect(3, 3, 250, 58);
+  label.ctx.fillStyle = '#ffd8b0'; label.ctx.font = 'bold 22px monospace'; label.ctx.textAlign = 'center'; label.ctx.textBaseline = 'middle';
+  label.ctx.fillText(`RELIEF VALVE ${tag}`, 128, 22);
+  label.ctx.fillStyle = '#ffcf6a'; label.ctx.font = 'bold 18px monospace';
+  label.ctx.fillText('↺  OPEN  ANTICLOCKWISE', 128, 46);
+  label.refresh();
+  label.mesh.position.set(0, 0.78, 0.056);
+  g.add(label.mesh);
+  bake(g, [label.mesh]);
+  // the parts that move
+  const dial = art.makeScreen(0.17, 0.17, 128, 128);
+  {
+    const d = dial.ctx;
+    d.fillStyle = '#e8dcc8'; d.beginPath(); d.arc(64, 64, 62, 0, Math.PI * 2); d.fill();
+    d.lineWidth = 10; d.strokeStyle = '#c81a10'; d.beginPath(); d.arc(64, 64, 48, -Math.PI * 0.05, Math.PI * 0.25); d.stroke();
+    d.strokeStyle = '#2a1a10'; d.lineWidth = 3;
+    for (let k = 0; k <= 10; k++) { const a = Math.PI * 0.75 + (k / 10) * Math.PI * 1.5; d.beginPath(); d.moveTo(64 + Math.cos(a) * 44, 64 + Math.sin(a) * 44); d.lineTo(64 + Math.cos(a) * 56, 64 + Math.sin(a) * 56); d.stroke(); }
+    d.fillStyle = '#2a1a10'; d.font = 'bold 16px monospace'; d.textAlign = 'center'; d.fillText('PSI', 64, 96);
+    dial.refresh();
+  }
+  dial.mesh.position.set(0, 1.78, 0.128);
+  g.add(dial.mesh);
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.065, 0.004).translate(0, 0.03, 0), consoleBlack);
+  needle.position.set(0, 1.78, 0.132);
+  g.add(needle);
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0x3a2a08 });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), lampMat);
+  lamp.position.set(0.24, 1.78, 0.115);
+  g.add(lamp);
+  const wheel = new THREE.Group();
+  wheel.position.set(0, 1.22, 0.47);
+  g.add(wheel);
+  const wheelMat = valveRed.clone();
+  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.022, 8, 28), wheelMat));
+  for (let k = 0; k < 5; k++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.024, 0.018), wheelMat); sp.rotation.z = (k / 5) * Math.PI; wheel.add(sp); }
+  for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2, kn = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 5), wheelMat); kn.position.set(Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0); wheel.add(kn); } // grip knuckles
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 12).rotateX(Math.PI / 2), consoleSteel);
+  wheel.add(hub);
+  const clickDisc = new THREE.Mesh(new THREE.CircleGeometry(0.26, 16), new THREE.MeshBasicMaterial({ visible: false }));
+  clickDisc.position.z = 0.03;
+  wheel.add(clickDisc);
+  bake(wheel, [clickDisc]);
+  const v = { i, g, wheel, wheelMat, needle, lamp, lampMat, clickDisc, nozzle, label: tag, local: 0, shown: 0, done: false, leakT: Math.random(), tick: 0 };
+  clickDisc.userData.valve = v;
+  return v;
+});
+
+// steam: a small pool of soft sprites
+const steam = Array.from({ length: 48 }, () => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: steamTex, transparent: true, depthWrite: false, opacity: 0 }));
+  sp.visible = false; scene.add(sp);
+  return { sp, v: new THREE.Vector3(), life: 0, max: 1, size: 0.3 };
+});
+let steamIdx = 0;
+function puff(pos, dir, n, speed, life, size) {
+  for (let k = 0; k < n; k++) {
+    const p = steam[steamIdx++ % steam.length];
+    p.sp.position.copy(pos);
+    p.v.copy(dir).multiplyScalar(speed * (0.7 + Math.random() * 0.6)).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.6).multiplyScalar(speed * 0.4));
+    p.life = p.max = life * (0.7 + Math.random() * 0.6); p.size = size; p.sp.visible = true;
+  }
+}
+function updateSteam(dt) {
+  for (const p of steam) {
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    p.v.multiplyScalar(1 - dt * 1.5); p.v.y += dt * 0.6;
+    p.sp.position.addScaledVector(p.v, dt);
+    const k = 1 - p.life / p.max;
+    p.sp.scale.setScalar(p.size * (0.5 + k * 2.5));
+    p.sp.material.opacity = Math.max(0, 0.7 * (1 - k));
+    if (p.life <= 0) p.sp.visible = false;
+  }
+}
+const valveWorld = new THREE.Vector3(), valveLocal = new THREE.Vector3(), steamDir = new THREE.Vector3();
+function nearVolume(pos, base) { camera.getWorldPosition(camWorld); return base / Math.max(1, pos.distanceTo(camWorld) / 3); }
+function ventFx(v, big) {
+  v.nozzle.getWorldPosition(valveWorld);
+  puff(valveWorld, steamDir.set(0, 1, 0), big ? 14 : 10, big ? 4 : 3, big ? 2.2 : 1.6, big ? 0.6 : 0.45);
+  noise(5000, big ? 1.6 : 1.2, nearVolume(valveWorld, big ? 0.5 : 0.3));
+  tone(70, 0.6, nearVolume(valveWorld, 0.2), 'sawtooth', 40);
+}
+
+// Host: start, run and settle the order
+let orderId = 1;
+function startOrder() {
+  if (G.order || IS_CLIENT()) return;
+  G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0), reward: 40 + 15 * G.wave };
+  map.openDoor('north');                         // it wants the job done, so it opens the way
+  ledger.observe('orderStart');
+  setTermMessage(`WORK ORDER: VENT THE FOUNDRY +${G.order.reward}`, '#ffcf6a');
+  for (let k = 0; k < 4; k++) setTimeout(() => tone(k % 2 ? 520 : 390, 0.35, 0.15, 'square'), k * 400);   // klaxon
+}
+function turnValve(i, a) {
+  const o = G.order;
+  if (!o || !(a > 0) || o.prog[i] >= 1) return;
+  o.prog[i] = Math.min(1, o.prog[i] + a / VALVE_TURN);
+  if (o.prog[i] >= 1 && o.prog.every(p => p >= 1)) completeOrder();
+}
+function completeOrder() {
+  const o = G.order;
+  G.order = null;
+  G.credits += o.reward;
+  G.stats.earned += o.reward;
+  setTermMessage(`FOUNDRY VENTED +${o.reward} CR`, '#6aff8a');
+  tone(440, 0.15, 0.15); setTimeout(() => tone(660, 0.15, 0.15), 150); setTimeout(() => tone(880, 0.3, 0.15), 300);
+  ledger.observe('orderDone');
+  if (IS_HOST()) net.send({ t: 'order', ok: 1 });
+  drawShop();
+}
+function failOrder() {
+  G.order = null;
+  map.flood();
+  for (const v of valves) ventFx(v, true);
+  noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25);
+  setTermMessage('FOUNDRY BLEW: THE WORKS IS FLOODING', '#ff5a3a');
+  // the blast scalds anyone still in the Foundry
+  const inFoundry = (x, z) => x > -10 && x < 10 && z > -40 && z < -22;
+  camera.getWorldPosition(camWorld);
+  if (inFoundry(camWorld.x, camWorld.z)) hurtPlayer(20);
+  for (const [pid, r] of remotes) if (r.head && !r.dead && inFoundry(r.head.x, r.head.z)) damageRemote(pid, 20);
+  ledger.observe('orderFailed');
+  if (IS_HOST()) net.send({ t: 'order', ok: 0 });
+}
+function updateOrder(dt) {
+  if (G.state !== 'wave') return;
+  if (!G.orderTried && G.wave >= 3 && !G.boss && G.waveTime > 12) {
+    G.orderTried = true;
+    if (Math.random() < 0.5) startOrder();
+  }
+  const o = G.order;
+  if (!o) return;
+  o.t -= dt;
+  if (o.t <= 0) failOrder();
+}
+
+// Hands: grab the rim and crank. Guests send their turning to the host.
+const valveSend = valves.map(() => 0);
+let valveSendT = 0;
+function applyTurn(v, a) {
+  if (!(a > 0)) return;
+  if (IS_CLIENT()) { v.local = Math.min(1, v.local + a / VALVE_TURN); valveSend[v.i] += a; }
+  else turnValve(v.i, a);
+}
+function valveAngle(v, hand) {
+  hand.grip.getWorldPosition(valveWorld);
+  valveLocal.copy(valveWorld);
+  v.wheel.worldToLocal(valveLocal);
+  return { a: Math.atan2(valveLocal.y, valveLocal.x), r: Math.hypot(valveLocal.x, valveLocal.y), z: valveLocal.z };
+}
+function grabValve(hand) {
+  if (!G.order) return false;
+  for (const v of valves) {
+    if (valveProgress(v) >= 1) continue;
+    const { a, r, z } = valveAngle(v, hand);
+    if (r > 0.06 && r < 0.34 && Math.abs(z) < 0.2) {
+      hand.valve = { v, last: a };
+      pulse(hand, 0.5, 30);
+      tone(300, 0.05, 0.1);
+      return true;
+    }
+  }
+  return false;
+}
+function valveProgress(v) { return G.order ? Math.max(G.order.prog[v.i] ?? 0, v.local) : 0; }
+function updateValves(dt) {
+  updateSteam(dt);
+  const o = G.order;
+  if (o && o.id !== updateValves.id) { updateValves.id = o.id; for (const v of valves) { v.local = 0; v.done = false; } }
+  // cranking
+  for (const h of hands) {
+    const hv = h.valve;
+    if (!hv) continue;
+    if (!o || valveProgress(hv.v) >= 1) { h.valve = null; continue; }
+    const { a, r } = valveAngle(hv.v, h);
+    if (r > 0.45) { h.valve = null; continue; }        // pulled your hand away
+    let d = a - hv.last;
+    if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
+    hv.last = a;
+    if (d > 0) {                                        // anticlockwise opens it; the other way just ratchets
+      applyTurn(hv.v, d);
+      hv.v.tick += d;
+      if (hv.v.tick > 0.35) { hv.v.tick = 0; pulse(h, 0.3, 15); tone(1400 + Math.random() * 200, 0.025, 0.06, 'square'); }
+    } else if (d < -0.15) { pulse(h, 0.1, 8); }
+  }
+  if (IS_CLIENT()) {
+    valveSendT -= dt;
+    if (valveSendT <= 0) {
+      valveSendT = 0.1;
+      valveSend.forEach((a, i) => { if (a > 0) { net.send({ t: 'valve', i, a: +a.toFixed(3) }); valveSend[i] = 0; } });
+    }
+  }
+  // looks: wheel, gauge, lamp, leaking steam
+  const t = clock.elapsedTime;
+  for (const v of valves) {
+    const prog = valveProgress(v);
+    v.shown += (prog * VALVE_TURN - v.shown) * Math.min(1, dt * 10);
+    if (!o) v.shown += (0 - v.shown) * Math.min(1, dt * 0.5);
+    v.wheel.rotation.z = v.shown;
+    const pressure = !o ? 0.15 : prog >= 1 ? 0.08 : 0.25 + 0.75 * (1 - o.t / o.total);
+    v.needle.rotation.z = Math.PI * 0.75 - pressure * Math.PI * 1.5 + (o && prog < 1 ? Math.sin(t * 40) * 0.03 * pressure : 0);
+    const active = o && prog < 1;
+    v.lampMat.color.setHex(!o ? 0x3a2a08 : prog >= 1 ? 0x2aff5a : (Math.sin(t * 8) > 0 ? 0xff1a0a : 0x3a0605));
+    let near = false;
+    if (active) for (const h of hands) if (h.inputSource && !h.valve) { const q = valveAngle(v, h); if (q.r < 0.34 && Math.abs(q.z) < 0.2) near = true; }
+    v.wheelMat.emissive.setHex(near || hands.some(h => h.valve?.v === v) ? 0x5a2a08 : 0x000000);
+    if (active) {
+      v.leakT -= dt;
+      if (v.leakT <= 0) {
+        v.leakT = 0.25 + (1 - pressure) * 0.4;
+        v.g.localToWorld(valveWorld.set((Math.random() - 0.5) * 0.3, 1.22, 0.2));
+        v.g.getWorldDirection(steamDir);
+        puff(valveWorld, steamDir, 1, 0.6 + pressure, 1.2, 0.25);
+      }
+    }
+    if (o && prog >= 1 && !v.done) { v.done = true; ventFx(v, false); }
+  }
+}
+
 // =====================================================================
 // Player health
 // =====================================================================
@@ -2582,6 +2851,7 @@ function startWave() {
   G.spawnQueue.sort(() => Math.random() - 0.5);
   if (plan.boss) G.spawnQueue.splice(Math.min(2, G.spawnQueue.length), 0, { type: 'boss', gold: false });
   G.spawnTimer = 1.5;
+  G.orderTried = false;
   ledger.observe('waveStart', { wave: G.wave });
   ledger.say('wave_start', { n: G.wave });
   const weapon = plan.boss ? WEAPONS[plan.boss.resist].name.toLowerCase() : '';
@@ -2602,7 +2872,8 @@ function updateWave(dt) {
     spawnEnemy(next.type, next.gold);
     G.spawnTimer = Math.max(0.5, 1.4 - G.wave * 0.06);
   }
-  if (!G.spawnQueue.length && !G.enemies.length) {
+  updateOrder(dt);
+  if (!G.spawnQueue.length && !G.enemies.length && !G.order) {   // a running work order keeps the wave going
     G.state = 'intermission';
     clearProjectiles();
     map.calm();
@@ -2657,6 +2928,7 @@ function answerDare(yes, silent) {
 
 function gameOver() {
   G.state = 'gameover';
+  G.order = null;
   G.health = 0;
   G.dare = null; G.offer = null;
   showWagerButtons(false);
@@ -2720,7 +2992,7 @@ function restart() {
     state: 'intermission', wave: 0, credits: 0, health: G.maxHealth,
     owned: { pistol: true, shotgun: false, rifle: false }, enemies: [], spawnQueue: [], lastScan: '',
     guns: freshGuns(), kick: 0, bloom: 0, upgrades: { damage: 0, rate: 0, mag: 0 },
-    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false, lastHurtT: -99,
+    offer: null, dare: null, boss: null, waveStats: freshWaveStats(), stats: freshStats(), faceHugger: null, holstered: false, bag: [], down: false, lastHurtT: -99, order: null,
   });
   if (IS_HOST()) { for (const r of remotes.values()) Object.assign(r, remoteFresh()); net.send({ t: 'restart' }); }
   deathPanel.visible = false;
@@ -2762,6 +3034,11 @@ function drawWrist() {
     g.font = (i === 0 ? 'bold ' : '') + '20px monospace';
     g.fillText(sc.code, 16 + (i % 4) * 92, 234 + Math.floor(i / 4) * 28);
   });
+  if (G.order) {
+    const done = valves.filter(v => valveProgress(v) >= 1).length, secs = Math.max(0, Math.ceil(G.order.t));
+    g.fillStyle = secs <= 15 ? '#ff5a3a' : '#ffcf6a'; g.font = 'bold 20px monospace';
+    g.fillText(`VENT ${done}/3 ${secs}s`, 214, 136);
+  }
   if (G.dare) {
     g.fillStyle = '#ffcf6a'; g.font = 'bold 22px monospace';
     g.fillText('WAGER', 220, 80);
@@ -3081,6 +3358,7 @@ function grab(hand) {
   // Right hand at your hip: holster or draw the gun
   if (hand === rightHand() && renderer.xr.isPresenting && nearHolster(hand)) { toggleHolster(); return; }
   if (gunGrab(hand)) return;
+  if (grabValve(hand)) return;
   hand.grip.getWorldPosition(handWorld);
   let best = null, bestD = GRAB_REACH;
   for (const s of G.scraps) {
@@ -3104,6 +3382,7 @@ function grab(hand) {
 // Let go: drop it, throw it, or drop it straight into the hopper
 function release(hand) {
   if (hand.faceGrab) { hand.faceGrab = false; return; }
+  if (hand.valve) { hand.valve = null; return; }
   if (gunRelease(hand)) return;
   const s = hand.held;
   if (!s) return;
@@ -3275,9 +3554,10 @@ function desktopClick(cx, cy, shift = false) {
   mouse.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
   raycaster.far = 8;
-  const targets = [...buttons.filter(b => isShown(b.mesh)).map(b => b.mesh), ...G.scraps.filter(s => !s.heldBy && !s.carriedBy && !s.stored && s.feeding <= 0).map(s => s.mesh)];
+  const targets = [...buttons.filter(b => isShown(b.mesh)).map(b => b.mesh), ...(G.order ? valves.map(v => v.clickDisc) : []), ...G.scraps.filter(s => !s.heldBy && !s.carriedBy && !s.stored && s.feeding <= 0).map(s => s.mesh)];
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (hit?.object.userData.button) { pressButton(hit.object.userData.button, null); return; }
+  if (hit?.object.userData.valve) { applyTurn(hit.object.userData.valve, Math.PI / 2); tone(1400, 0.03, 0.08, 'square'); return; }   // desktop: each click cranks a quarter turn
   if (hit?.object.userData.scrap) {
     const s = hit.object.userData.scrap;
     if (!shift) { if (IS_CLIENT()) net.send({ t: 'fly', id: s.id }); else s.desktopFly = true; return; } // click: into the chute
@@ -3424,6 +3704,7 @@ function snapshot() {
   return {
     t: 's', e, s, pl, pr: G.projectiles.map(p => R3(p.mesh.position)),
     w: { st: G.state, wv: G.wave, cr: G.credits, wt: +G.waveTime.toFixed(1), en: G.lastScan, tm: termMessage, tc: termColor,
+      wo: G.order ? [G.order.id, +G.order.t.toFixed(1), G.order.total, G.order.reward, ...G.order.prog.map(p => +p.toFixed(3))] : 0,
       sb: [startBtn.label, startBtn.enabled], of: G.offer ? 1 : 0, map: map.getNet() },
   };
 }
@@ -3440,6 +3721,7 @@ function hostMessage(pid, m) {
     }
     case 'press': { const b = buttons[m.i]; if (b) { actingPlayer = pid; b.onPress(); actingPlayer = null; } break; }
     case 'buy': if (WEAPONS[m.item]) remoteBuy(pid, m.item); break;
+    case 'valve': if (valves[m.i]) turnValve(m.i, Math.min(Math.PI, +m.a || 0)); break;   // capped: no faster than a hard crank
     case 'hit': { const en = enemyById(m.id); if (en) damageEnemy(en, m.d, !!m.w); break; }
     case 'shot': remoteShot(m); net.send(m, pid); break;
     case 'hold': {
@@ -3510,6 +3792,10 @@ function clientMessage(m) {
   switch (m.t) {
     case 's': applySnapshot(m); break;
     case 'say': speak(m.text, null, m.clip); break;
+    case 'order':                                                   // the host's work order finished
+      if (m.ok) { tone(440, 0.15, 0.15); setTimeout(() => tone(880, 0.3, 0.15), 200); }
+      else { for (const v of valves) ventFx(v, true); noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25); }
+      break;
     case 'mood': Object.assign(ledger.mood, m.m); Object.assign(ledger.memory.interests, m.i); break;
     case 'start': leaveMenu(); break;
     case 'shot': remoteShot(m); break;
@@ -3592,6 +3878,7 @@ function applySnapshot(m) {
     G.wave = w.wv; G.credits = w.cr; G.waveTime = w.wt;
   }
   if (w.en !== G.lastScan) { G.lastScan = w.en; drawTerminal(); }
+  G.order = w.wo ? { id: w.wo[0], t: w.wo[1], total: w.wo[2], reward: w.wo[3], prog: w.wo.slice(4) } : null;
   if (w.tm !== termMessage || w.tc !== termColor) setTermMessage(w.tm, w.tc);
   startBtn.set(w.sb[0], w.sb[1]);
   showWagerButtons(!!w.of);
@@ -3855,6 +4142,7 @@ renderer.setAnimationLoop(() => {
     G.regenFlash = 0.5;
   }
   G.regenFlash = Math.max(0, G.regenFlash - dt);
+  updateValves(dt);
   updateScraps(dt);
   updateGibs(dt);
   if (!IS_CLIENT()) ledger.update(dt, G.state === 'intermission');
@@ -3891,7 +4179,7 @@ renderer.setAnimationLoop(() => {
         tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120);
       }
     }
-    const key = `${Math.ceil(G.health)}|${G.regenFlash > 0}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.holstered}|${G.bag.map(b => b.code + b.logged).join(',')}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}`;
+    const key = `${Math.ceil(G.health)}|${G.regenFlash > 0}|${G.credits}|${G.wave}|${G.weapon}|${ammoText()}|${G.holstered}|${G.bag.map(b => b.code + b.logged).join(',')}|${G.dare ? ledger.dareProgress(G.dare, { ...G.waveStats, time: G.waveTime }) : ''}|${G.order ? Math.ceil(G.order.t) + valves.map(v => valveProgress(v) >= 1).join('') + Math.floor(clock.elapsedTime * 2) % 2 : ''}`;
     if (key !== wristKey) { wristKey = key; drawWrist(); drawTerminal(); }
     wristTimer = 0.25;
   }
@@ -3902,7 +4190,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),

@@ -98,6 +98,21 @@ const LINES = {
   dare_declined: ['Coward. Noted.', 'Declined. I expected nothing and I am still disappointed.'],
   dare_won: ['You won the wager. {reward} credits. I will not forget this.', 'Paid. {reward}. It physically pains me.'],
   dare_lost: ['You lost the wager. I am taking {reward} credits. Thank you.', 'Failed. {reward} credits returned to their rightful owner.'],
+  order_vent: [
+    'Foundry pressure is climbing. Open the three relief valves before it blows.',
+    'The furnaces are choking. Vent them, or swim.',
+    'Pressure fault in the Foundry. Turn the valves. Quickly, unit.',
+  ],
+  order_done: [
+    'Pressure vented. Your bonus is credited. Do not get used to it.',
+    'Valves open. The furnaces breathe. So do you, for now.',
+    'Work order complete. Payment issued.',
+  ],
+  order_failed: [
+    'Too slow. The Foundry floods. Enjoy the heat.',
+    'You let it blow. Everything burns now, and I am billing you for it.',
+    'Pressure exceeded. Consider this a lesson in punctuality.',
+  ],
   boss_intro: [
     'Wave {n}. An auditor, built for you. It does not care for your {weapon}.',
     'Wave {n}. I designed something personal. Your {weapon} will barely scratch it. Aim for the core.',
@@ -258,6 +273,9 @@ export class Ledger {
         this.feel('commerce', 0.3);
         if (this.saleCount++ === 0 || Math.random() < 0.3) this.say('sold', { value: data.value });
         break;
+      case 'orderStart': m.curiosity = clamp(m.curiosity + 0.08); this.say('order_vent'); break;
+      case 'orderDone': this.feel('commerce', 0.3); m.boredom = clamp(m.boredom - 0.1); this.say('order_done'); break;
+      case 'orderFailed': m.amusement = clamp(m.amusement + 0.2); m.anger = clamp(m.anger + 0.05); this.say('order_failed'); break;
       case 'stolen': m.amusement = clamp(m.amusement + 0.1); if (Math.random() < 0.6) this.say('stolen'); break;
       case 'lostScrap': m.anger = clamp(m.anger + 0.05 * data.count); this.say('lost', { count: data.count }); break;
       case 'bought': this.feel('commerce', 0.4); this.say('bought', { item: data.item }); break;
