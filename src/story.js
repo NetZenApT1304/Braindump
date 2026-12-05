@@ -221,8 +221,8 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   const band = art.lit({ color: 0x1a1a1a });
   const pencilMat = art.lit({ color: 0xc89a1a });
   // A notebook lying at (x, top, z), turned by yaw, with something under it:
-  // 'desk' (already there), 'drum', 'crate', or 'shelf' (a bracket shelf on the wall it faces away from)
-  function notebook(log, x, top, z, yaw, support) {
+  // nothing ('desk', 'shelf': already there), a 'drum' or a 'crate'
+  function notebook(log, x, top, z, yaw, support, turn = 0.35) {
     const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     if (support === 'drum') {
       const drum = art.lit({ color: 0x5a2a16, roughness: 0.7, metalness: 0.5 });
@@ -236,18 +236,10 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
       put(box(0.52, 0.04, 0.44), M.metal, x, top - 0.02, z, yaw);
       for (const s2 of [-1, 1]) put(box(0.04, top - 0.06, 0.44), M.metal, x + Math.cos(yaw) * s2 * 0.23, top / 2, z - Math.sin(yaw) * s2 * 0.23, yaw);
       addCircle(x, z, 0.33, top);
-    } else if (support === 'shelf') {
-      // shelf sticks out of the wall behind it; (x, z) is the shelf's centre
-      put(box(0.42, 0.03, 0.28), M.metal, x, top - 0.015, z, yaw);
-      for (const s2 of [-1, 1]) {
-        const bxp = x + Math.cos(yaw) * s2 * 0.17, bzp = z - Math.sin(yaw) * s2 * 0.17;
-        put(box(0.025, 0.2, 0.025), M.steel, bxp - fwd.x * 0.125, top - 0.13, bzp - fwd.z * 0.125, yaw);  // upright against the wall
-        put(box(0.022, 0.022, 0.2).rotateX(-0.7), M.steel, bxp - fwd.x * 0.045, top - 0.1, bzp - fwd.z * 0.045, yaw);   // diagonal brace up to the shelf
-      }
     }
     const book = new THREE.Group();
     book.position.set(x, top, z);
-    book.rotation.y = yaw + 0.35;
+    book.rotation.y = yaw + turn;
     scene.add(book);
     const leather = art.lit({ color: log.cover ?? 0x3a2214, roughness: 0.9, metalness: 0.05 });
     const part = (geo, mat, px, py, pz, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.rotation.y = ry; book.add(m); return m; };
@@ -291,7 +283,6 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   addBox(B.x0 - 0.1, B.x0 + 0.1, B.z0, -24.3, 2.6);
   addBox(B.x0 - 0.1, B.x0 + 0.1, -23.3, B.z1, 2.6);
   decal('foreman', B.x0 - 0.09, 2.0, -24.85, FACE.nx, 0.9, 0.45);
-  decal('tally', 8.35, 1.6, B.z0 + 0.09, FACE.pz, 1.9, 0.95);
   // Desk, chair, lamp and the foreman's terminal
   put(box(0.7, 0.75, 1.3), M.rust, 9.3, 0.375, -23.8, 0, 0, 0, true);
   addBox(8.95, 9.7, -24.45, -23.15, 0.8);
@@ -299,7 +290,19 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   put(cylY(0.02, 0.35, 5), M.steel, 9.45, 0.93, -24.3);
   put(new THREE.ConeGeometry(0.12, 0.12, 8, 1, true), deskLamp, 9.45, 1.12, -24.3);
   put(box(0.22, 0.01, 0.3), paleMetal, 9.2, 0.76, -23.4, 0.3);                                      // clipboard
-  notebook(LOGS[1], 9.25, 0.75, -23.9, FACE.nx, 'desk');
+  // A slim shelf on the wall over the desk holds both of the foreman's logs
+  {
+    const sx = 9.62, sy = 1.36;
+    put(box(0.15, 0.018, 0.7), paleMetal, sx, sy - 0.009, -23.8);                                     // plank
+    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 - 0.346);                                // end lips
+    put(box(0.15, 0.022, 0.008), M.steel, sx, sy + 0.002, -23.8 + 0.346);
+    for (const z of [-24.05, -23.55]) {
+      put(box(0.006, 0.09, 0.012), M.steel, 9.695, sy - 0.055, z);                                        // flat bracket on the wall
+      put(box(0.12, 0.006, 0.012).rotateZ(-0.6), M.steel, 9.64, sy - 0.05, z);                            // thin strut under the plank
+    }
+    notebook(LOGS[1], sx, sy, -23.98, FACE.nx, 'shelf', Math.PI / 2 - 0.06);
+    notebook(LOGS[2], sx, sy, -23.6, FACE.nx, 'shelf', Math.PI / 2 + 0.08);
+  }
 
   // Casting molds and half-made husks
   put(box(3.4, 0.8, 1.0), M.metal, -3.9, 0.4, -32.6, 0, 0, 0, true);
@@ -314,7 +317,6 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
     put(new THREE.SphereGeometry(0.15, 8, 6), paleMetal, x, 1.5, -32.3 - lean * 0.4);
     put(box(0.08, 0.6, 0.08), paleMetal, x - 0.28, 0.9, -32.25, 0, lean, 0.2);
   }
-  notebook(LOGS[2], -1.3, 0.85, -32.3, FACE.pz, 'crate');
   // Work suits hanging over the conveyor
   for (const z of [-31.2, -30.2, -29.2, -28.2]) {
     put(cylY(0.02, 0.3, 4), M.steel, -9.6, 3.35, z);
@@ -368,14 +370,14 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   decal('debt', 1.39, 1.75, -20.0, FACE.nx, 1.6, 0.8);
   decal('to_foundry', 1.39, 2.6, -12.8, FACE.nx, 1.1, 0.55);
   decal('to_pit', -1.39, 2.6, -21.4, FACE.px, 1.1, 0.55);
-  notebook(LOGS[0], 1.26, 1.15, -15.1, FACE.nx, 'shelf');
+  notebook(LOGS[0], 1.1, 0.8, -15.1, FACE.nx, 'crate');
   // East (Pit to Scrapyard)
   decal('to_yard', 13.2, 2.6, -1.39, FACE.pz, 1.1, 0.55);
   decal('g_books', 19.6, 1.6, 1.39, FACE.nz, 2.6, 1.3);
   decal('hands', 20.8, 1.2, -1.39, FACE.pz, 1.6, 0.8);
   // Back corridor (Foundry to Scrapyard)
   decal('no_unit', 12.8, 1.8, -29.11, FACE.nz, 1.2, 0.6);
-  notebook(LOGS[5], 23.4, 1.15, -31.74, FACE.pz, 'shelf');
+  notebook(LOGS[5], 23.4, 0.8, -31.6, FACE.pz, 'crate');
   decal('tally', 27.11, 1.5, -20, FACE.px, 1.6, 0.8);
   decal('g_waste', 29.89, 1.9, -15, FACE.nx, 2.4, 1.2);
   decal('value', 29.89, 1.75, -24.5, FACE.nx, 1.6, 0.8);
