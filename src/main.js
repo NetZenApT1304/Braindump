@@ -2801,6 +2801,88 @@ function updateBlast(dt) {
   if (t > 10) { blastFx.t = -1; blastLight.intensity = 0; }
 }
 
+// The vent alarm: while a work order is open a siren wails, red beacons spin around the Works and
+// a red light pulses wherever you are. Runs on guests too (it follows G.order).
+const BEACON_SPOTS = [                    // x, y, z, facing (yaw the beacon's front points)
+  [0, 3.4, -11.85, 0], [11.85, 3.4, 0, -Math.PI / 2],                                  // Pit, over the north and east corridors
+  [Math.sin(2.4) * 11.85, 3.4, Math.cos(2.4) * 11.85, 2.4 + Math.PI],                  // Pit, back walls
+  [Math.sin(3.9) * 11.85, 3.4, Math.cos(3.9) * 11.85, 3.9 + Math.PI],
+  [1.38, 2.3, -17, -Math.PI / 2],                                                       // north corridor
+  [0, 3.6, -22.35, Math.PI],                                                            // Foundry, over the arch
+  [9.68, 3.4, -36, -Math.PI / 2], [-9.68, 3.4, -30, Math.PI / 2],                     // Foundry walls
+  [22.35, 3.4, 0, Math.PI / 2],                                                         // Scrapyard, over the corridor
+];
+const beaconDomeOff = new THREE.MeshBasicMaterial({ color: 0x3a0806 });
+const beaconDomeOn = new THREE.MeshBasicMaterial({ color: 0xff2a14 });
+const beaconBeamMat = new THREE.MeshBasicMaterial({ color: 0xff3018, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+const beacons = BEACON_SPOTS.map(([x, y, z, yaw]) => {
+  const g = new THREE.Group();
+  g.position.set(x, y, z); g.rotation.y = yaw;
+  scene.add(g);
+  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.2), consoleBlack); mount.position.set(0, -0.11, 0.1); g.add(mount);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.03), consoleBlack); back.position.set(0, -0.02, 0.0); g.add(back);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.05, 12), consoleSteel); base.position.set(0, -0.06, 0.12); g.add(base);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), beaconDomeOff); dome.position.set(0, -0.035, 0.12); g.add(dome);
+  const cage = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.006, 4, 12).rotateX(Math.PI / 2), consoleSteel); cage.position.set(0, -0.005, 0.12); g.add(cage);
+  const spin = new THREE.Group(); spin.position.set(0, -0.0, 0.12); g.add(spin);
+  for (const d of [1, -1]) {                                                     // two beams, back to back
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.2, 14, 1, true).rotateZ(d * Math.PI / 2).translate(d * 1.1, 0, 0), beaconBeamMat);
+    spin.add(beam);
+  }
+  spin.visible = false;
+  return { g, dome, spin };
+});
+const alarmLight = new THREE.PointLight(0xff2010, 0, 14, 1.2);
+scene.add(alarmLight);
+let siren = null, alarmOn = false;
+function startSiren() {
+  if (siren || !audioUnlocked || !ac) return;
+  try {
+    const o = ac.createOscillator(), o2 = ac.createOscillator(), f = ac.createBiquadFilter(), gn = ac.createGain();
+    o.type = 'sawtooth'; o2.type = 'square';
+    f.type = 'lowpass'; f.frequency.value = 1600;
+    gn.gain.value = 0;
+    gn.gain.setTargetAtTime(0.05, ac.currentTime, 0.15);
+    o.connect(f); o2.connect(f); f.connect(gn).connect(ac.destination);
+    o.start(); o2.start();
+    siren = { o, o2, gn, phase: 0 };
+  } catch { /* optional */ }
+}
+function stopSiren() {
+  if (!siren) return;
+  const sv = siren; siren = null;
+  try { sv.gn.gain.setTargetAtTime(0, ac.currentTime, 0.12); setTimeout(() => { try { sv.o.stop(); sv.o2.stop(); } catch {} }, 600); } catch { /* optional */ }
+}
+function updateAlarm(dt) {
+  const o = G.order, on = !!o;
+  if (on !== alarmOn) {
+    alarmOn = on;
+    for (const b of beacons) { b.spin.visible = on; b.dome.material = on ? beaconDomeOn : beaconDomeOff; }
+    if (on) { startSiren(); for (const h of hands) pulse(h, 1, 250); }
+    else { stopSiren(); alarmLight.intensity = 0; }
+  }
+  if (!on) return;
+  if (!siren) startSiren();                                     // audio may only have unlocked just now
+  const urgent = o.t < 15;
+  const spinRate = urgent ? 9 : 5;
+  for (const b of beacons) b.spin.rotation.y += dt * spinRate;
+  // a red wash that pulses wherever you are
+  camera.getWorldPosition(camWorld);
+  alarmLight.position.set(camWorld.x, camWorld.y + 2.2, camWorld.z);
+  const t = clock.elapsedTime;
+  alarmLight.intensity = 10 + 10 * Math.sin(t * spinRate);
+  // the siren wails, faster when time is nearly up
+  if (siren) {
+    siren.phase += dt * (urgent ? 1.1 : 0.5) * Math.PI * 2;
+    const fq = 560 + 280 * Math.sin(siren.phase);
+    try {
+      siren.o.frequency.setTargetAtTime(fq, ac.currentTime, 0.02);
+      siren.o2.frequency.setTargetAtTime(fq * 1.005, ac.currentTime, 0.02);
+      siren.gn.gain.setTargetAtTime(urgent ? 0.065 : 0.045, ac.currentTime, 0.2);
+    } catch { /* optional */ }
+  }
+}
+
 // Host: start, run and settle the order
 let orderId = 1;
 function startOrder() {
@@ -2877,6 +2959,7 @@ function grabValve(hand) {
 function valveProgress(v) { return G.order ? Math.max(G.order.prog[v.i] ?? 0, v.local) : 0; }
 function updateValves(dt) {
   updateSteam(dt);
+  updateAlarm(dt);
   const o = G.order;
   if (o && o.id !== updateValves.id) { updateValves.id = o.id; for (const v of valves) { v.local = 0; v.done = false; } }
   // cranking
@@ -4484,7 +4567,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, pressNotebook, turnPage, notebookBtn, notebookBtns, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, beacons, alarmLight, pressNotebook, turnPage, notebookBtn, notebookBtns, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
