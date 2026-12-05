@@ -2808,7 +2808,7 @@ function startOrder() {
   G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0) };
   map.openDoor('north');                         // it wants the job done, so it opens the way
   ledger.observe('orderStart');
-  setTermMessage('VENT THE FOUNDRY OR EVERYONE DIES', '#ffcf6a');
+  setTermMessage('VENT THE FOUNDRY', '#ffcf6a');
   for (let k = 0; k < 4; k++) setTimeout(() => tone(k % 2 ? 520 : 390, 0.35, 0.15, 'square'), k * 400);   // klaxon
 }
 function turnValve(i, a) {
@@ -2819,7 +2819,7 @@ function turnValve(i, a) {
 }
 function completeOrder() {
   G.order = null;                                   // no pay: you get to live
-  setTermMessage('FOUNDRY VENTED. YOU LIVE', '#6aff8a');
+  setTermMessage('FOUNDRY VENTED', '#6aff8a');
   tone(440, 0.15, 0.15); setTimeout(() => tone(660, 0.15, 0.15), 150); setTimeout(() => tone(880, 0.3, 0.15), 300);
   ledger.observe('orderDone');
   if (IS_HOST()) net.send({ t: 'order', ok: 1 });
