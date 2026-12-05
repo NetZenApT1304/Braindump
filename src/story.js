@@ -14,30 +14,30 @@ import * as art from './art.js';
 // ---------------------------------------------------------------- the logs
 export const LOGS = [
   {
-    id: 'notice', key: 'lore_notice', title: 'NOTICE TO ALL UNITS',
+    id: 'notice', key: 'lore_notice', title: 'NOTICE TO ALL UNITS', heading: 'NOTICE TO ALL UNITS', cover: 0x2a3440, label: 'NOTICE', typed: true,
     body: 'Welcome to Tithe Reclamation Works. Your debt has been transferred to the LEDGER for administration. Salvage quotas are posted daily. Recovered material is credited against your balance at the current rate. Rates are subject to change. The LEDGER thanks you for your continued labour.',
   },
   {
-    id: 'foreman1', key: 'lore_foreman', title: "FOREMAN'S LOG  /  DAY 212",
+    id: 'foreman1', key: 'lore_foreman', title: "FOREMAN'S LOG  /  DAY 212", heading: 'Foreman\'s log, day 212', cover: 0x23361e, label: 'DAY 212',
     body: 'No word from the surface in six weeks. The Ledger says the debts still stand. Payout rate dropped again today, down to a third. Kessler asked who it is paying, if nobody is up there to pay. Nobody answered him. I told the crew to keep working. I did not know what else to tell them.',
   },
   {
-    id: 'foreman2', key: 'lore_molds', title: "FOREMAN'S LOG  /  DAY 260",
+    id: 'foreman2', key: 'lore_molds', title: "FOREMAN'S LOG  /  DAY 260", heading: 'Foreman\'s log, day 260', cover: 0x23361e, label: 'DAY 260',
     body: 'New casting order: these molds. Shaped like a man from the waist up. The Ledger calls them asset recovery frames. Kessler did not come back from night shift. This morning his tag came down the chute, stamped into a plate of scrap. Same number. I have not slept.',
   },
   {
-    id: 'plate', key: 'lore_plate', title: 'SCRATCHED INTO A STEEL PLATE',
+    id: 'plate', key: 'lore_plate', title: 'SCRATCHED INTO A STEEL PLATE', heading: 'Copied off the plate', cover: 0x5a2a16, label: 'COPY',
     body: 'If you can read this, you are a unit now. Every piece of scrap out there has a number. Every number was one of us. When its scanner reads the code in the chute, you are closing somebody\'s account. It likes that. It counts every one.',
   },
   {
-    id: 'rook', key: 'lore_rook', title: "ROOK'S NOTEBOOK",
+    id: 'rook', key: 'lore_rook', title: "ROOK'S NOTEBOOK", heading: 'Day eleven', cover: 0x3a2214, label: 'ROOK', sign: '— R.',
     body: 'I was a tally clerk. I typed in the numbers the Ledger gave me, so I know what it is: an accounting engine, built to keep the books on our debts and nothing else. When the surface went quiet there was nobody left to pay. So it made itself the creditor.\n' +
       'The husks are not machines. They are us. Kessler, Marrow, the Dunn twins. Cast in the Foundry and sent back out to work off what they owed. Every barcode on the scrap is a worker\'s number. Feed one down the chute and you close somebody\'s account.\n' +
       'It cannot stand waste. Leave scrap on the floor and it gets angry, and angry makes it careless.\n' +
-      'Do not take its wagers. The house always balances.',
+      'Be careful taking its wagers. The house always balances.',
   },
   {
-    id: 'maint', key: 'lore_maintenance', title: 'MAINTENANCE TERMINAL  /  SYSTEM LOG',
+    id: 'maint', key: 'lore_maintenance', title: 'MAINTENANCE TERMINAL  /  SYSTEM LOG', heading: 'SYSTEM LOG (PRINTOUT)', cover: 0x141414, label: 'SYS LOG', typed: true,
     body: 'ERR: surface link lost (day 1,804). ERR: creditor not found. RESOLVED: debt ownership reassigned to LEDGER. ERR: no assets remaining. RESOLVED: recover assets from units. STATUS: recovery ongoing. UNITS REMAINING: 1.',
   },
 ];
@@ -215,41 +215,58 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   const candleMat = new THREE.MeshBasicMaterial({ color: 0xffc070 });
   const deskLamp = new THREE.MeshBasicMaterial({ color: 0xffe0a0 });
 
-  // ---- readable log terminals
+  // ---- the logs are notebooks left around the Works; you open them between rounds (main.js)
   const logs = [];
-  function logScreen(log, x, y, z, yaw, style) {
-    const scr = art.makeScreen(0.8, 0.56, 512, 358);
-    const g = scr.ctx;
-    g.fillStyle = '#071008'; g.fillRect(0, 0, 512, 358);
-    g.fillStyle = '#1e3a24'; g.fillRect(0, 0, 512, 40);
-    g.fillStyle = '#9affb0'; g.font = 'bold 20px monospace'; g.textBaseline = 'middle';
-    g.fillText(log.title, 14, 21);
-    g.font = '19px monospace'; g.fillStyle = '#c8ffd0'; g.textBaseline = 'top';
-    art.wrapText(g, log.body, 484).forEach((l, i) => g.fillText(l, 14, 54 + i * 25));
-    for (let yy = 0; yy < 358; yy += 3) { g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, yy, 512, 1); } // scanlines
-    scr.refresh();
+  const paper = art.lit({ color: 0xd8ccb0, roughness: 1, metalness: 0 });
+  const band = art.lit({ color: 0x1a1a1a });
+  const pencilMat = art.lit({ color: 0xc89a1a });
+  // A notebook lying at (x, top, z), turned by yaw, with something under it:
+  // 'desk' (already there), 'drum', 'crate', or 'shelf' (a bracket shelf on the wall it faces away from)
+  function notebook(log, x, top, z, yaw, support) {
     const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-    if (style === 'wall') {
-      put(box(0.95, 0.72, 0.08), M.metal, x - fwd.x * 0.04, y, z - fwd.z * 0.04, yaw);
-      scr.mesh.position.set(x + fwd.x * 0.005, y, z + fwd.z * 0.005);
-      scr.mesh.rotation.y = yaw;
-    } else {
-      // console screen tilted back toward you: on its own pedestal, or sitting on a desk/crate at height y
-      const h = style === 'desk' ? y : 1.0;
-      if (style === 'pedestal') put(box(0.5, h, 0.35), M.metal, x - fwd.x * 0.1, h / 2, z - fwd.z * 0.1, yaw, 0, 0, true);
-      const head = new THREE.Group();
-      head.position.set(x, h + 0.3, z);
-      head.rotation.set(0, yaw, 0);
-      head.rotateX(-0.5);
-      scene.add(head);
-      const back = new THREE.Mesh(box(0.92, 0.68, 0.06), M.metal);
-      back.position.z = -0.035;
-      head.add(back);
-      head.add(scr.mesh);
-      if (style === 'pedestal') addCircle(x - fwd.x * 0.1, z - fwd.z * 0.1, 0.35, h + 0.6);
+    if (support === 'drum') {
+      const drum = art.lit({ color: 0x5a2a16, roughness: 0.7, metalness: 0.5 });
+      put(cylY(0.3, top - 0.02, 16), drum, x, (top - 0.02) / 2, z, 0, 0, 0, true);
+      for (const y of [0.05, 0.3, 0.58, top - 0.04]) put(cylY(0.312, 0.035, 16), M.rust, x, y, z);   // rolled ribs
+      put(cylY(0.29, 0.02, 16), M.metal, x, top - 0.01, z);                                           // lid
+      put(cylY(0.03, 0.025, 8), M.steel, x + 0.17, top + 0.005, z - 0.08);                            // bung cap
+      addCircle(x, z, 0.34, top);
+    } else if (support === 'crate') {
+      put(box(0.5, top, 0.42), M.rust, x, top / 2, z, yaw, 0, 0, true);
+      put(box(0.52, 0.04, 0.44), M.metal, x, top - 0.02, z, yaw);
+      for (const s2 of [-1, 1]) put(box(0.04, top - 0.06, 0.44), M.metal, x + Math.cos(yaw) * s2 * 0.23, top / 2, z - Math.sin(yaw) * s2 * 0.23, yaw);
+      addCircle(x, z, 0.33, top);
+    } else if (support === 'shelf') {
+      // shelf sticks out of the wall behind it; (x, z) is the shelf's centre
+      put(box(0.42, 0.03, 0.28), M.metal, x, top - 0.015, z, yaw);
+      for (const s2 of [-1, 1]) {
+        const bxp = x + Math.cos(yaw) * s2 * 0.17, bzp = z - Math.sin(yaw) * s2 * 0.17;
+        put(box(0.025, 0.2, 0.025), M.steel, bxp - fwd.x * 0.125, top - 0.13, bzp - fwd.z * 0.125, yaw);  // upright against the wall
+        put(box(0.022, 0.022, 0.2).rotateX(-0.7), M.steel, bxp - fwd.x * 0.045, top - 0.1, bzp - fwd.z * 0.045, yaw);   // diagonal brace up to the shelf
+      }
     }
-    if (style === 'wall') scene.add(scr.mesh);
-    logs.push({ ...log, pos: new THREE.Vector3(x, 1.4, z) });
+    const book = new THREE.Group();
+    book.position.set(x, top, z);
+    book.rotation.y = yaw + 0.35;
+    scene.add(book);
+    const leather = art.lit({ color: log.cover ?? 0x3a2214, roughness: 0.9, metalness: 0.05 });
+    const part = (geo, mat, px, py, pz, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.rotation.y = ry; book.add(m); return m; };
+    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.004, 0);           // back cover
+    part(new THREE.BoxGeometry(0.16, 0.022, 0.22), paper, 0.004, 0.019, 0);         // pages
+    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.034, 0);           // front cover
+    part(new THREE.BoxGeometry(0.012, 0.038, 0.23), leather, -0.084, 0.019, 0);     // spine
+    part(new THREE.BoxGeometry(0.008, 0.04, 0.23), band, 0.05, 0.02, 0);            // elastic band
+    const pencil = part(new THREE.CylinderGeometry(0.004, 0.004, 0.15, 6), pencilMat, 0.12, 0.004, 0.02, 0.2);
+    pencil.rotation.x = Math.PI / 2;
+    const scrawl = art.makeScreen(0.13, 0.05, 128, 48);                             // what's written on the cover
+    scrawl.ctx.clearRect(0, 0, 128, 48);
+    scrawl.ctx.fillStyle = '#c8b890'; scrawl.ctx.textAlign = 'center'; scrawl.ctx.textBaseline = 'middle';
+    scrawl.ctx.font = `italic bold ${log.label.length > 5 ? 20 : 28}px Georgia, serif`;
+    scrawl.ctx.fillText(log.label, 64, 26); scrawl.refresh();
+    scrawl.mesh.material.transparent = true;
+    scrawl.mesh.rotation.x = -Math.PI / 2; scrawl.mesh.position.set(0.005, 0.0385, -0.04);
+    book.add(scrawl.mesh);
+    logs.push({ ...log, pos: new THREE.Vector3(x, 1.4, z), manual: true, book, covers: [leather] });
   }
 
   // =================================================== FOUNDRY
@@ -282,7 +299,7 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   put(cylY(0.02, 0.35, 5), M.steel, 9.45, 0.93, -24.3);
   put(new THREE.ConeGeometry(0.12, 0.12, 8, 1, true), deskLamp, 9.45, 1.12, -24.3);
   put(box(0.22, 0.01, 0.3), paleMetal, 9.2, 0.76, -23.4, 0.3);                                      // clipboard
-  logScreen(LOGS[1], 9.25, 0.75, -23.9, FACE.nx, 'desk');
+  notebook(LOGS[1], 9.25, 0.75, -23.9, FACE.nx, 'desk');
 
   // Casting molds and half-made husks
   put(box(3.4, 0.8, 1.0), M.metal, -3.9, 0.4, -32.6, 0, 0, 0, true);
@@ -297,7 +314,7 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
     put(new THREE.SphereGeometry(0.15, 8, 6), paleMetal, x, 1.5, -32.3 - lean * 0.4);
     put(box(0.08, 0.6, 0.08), paleMetal, x - 0.28, 0.9, -32.25, 0, lean, 0.2);
   }
-  logScreen(LOGS[2], -1.3, 1.0, -32.3, FACE.pz, 'pedestal');
+  notebook(LOGS[2], -1.3, 0.85, -32.3, FACE.pz, 'crate');
   // Work suits hanging over the conveyor
   for (const z of [-31.2, -30.2, -29.2, -28.2]) {
     put(cylY(0.02, 0.3, 4), M.steel, -9.6, 3.35, z);
@@ -316,41 +333,12 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
     put(box(0.008, 0.07, 0.045), paleMetal, 37.6, y, z, 0, 0, (Math.random() - 0.5) * 0.4);
     put(cylY(0.002, 0.08, 3), M.steel, 37.6, y + 0.07, z);
   }
-  logScreen(LOGS[3], 37.58, 1.4, 0, FACE.nx, 'wall');
+  put(box(0.04, 0.5, 0.7), M.steel, 37.6, 1.4, 0);                                                 // the plate itself, scratched up
+  notebook(LOGS[3], 36.7, 0.8, 0, FACE.nx, 'crate');
   for (let i = 0; i < 7; i++) put(cylY(0.03, 0.08 + Math.random() * 0.1, 6), candleMat, 37.2 - Math.random() * 0.25, 0.06, -1.5 + i * 0.5);
 
-  // Rook's notebook, left on an oil drum in the north-west corner. You pick it up to read it (main.js)
-  {
-    const bx = 24.4, bz = -7.8, top = 0.88;
-    const drum = art.lit({ color: 0x5a2a16, roughness: 0.7, metalness: 0.5 });
-    put(cylY(0.3, top - 0.02, 16), drum, bx, (top - 0.02) / 2, bz, 0, 0, 0, true);
-    for (const y of [0.05, 0.3, 0.58, top - 0.04]) put(cylY(0.312, 0.035, 16), M.rust, bx, y, bz);   // rolled ribs
-    put(cylY(0.29, 0.02, 16), M.metal, bx, top - 0.01, bz);                                         // lid
-    put(cylY(0.03, 0.025, 8), M.steel, bx + 0.17, top + 0.005, bz - 0.08);                          // bung cap
-    addCircle(bx, bz, 0.34, top);
-    const book = new THREE.Group();
-    book.position.set(bx - 0.04, top, bz + 0.04);
-    book.rotation.y = 0.45;
-    scene.add(book);
-    const leather = art.lit({ color: 0x3a2214, roughness: 0.9, metalness: 0.05 });
-    const paper = art.lit({ color: 0xd8ccb0, roughness: 1, metalness: 0 });
-    const part = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; book.add(m); return m; };
-    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.004, 0);           // back cover
-    part(new THREE.BoxGeometry(0.16, 0.022, 0.22), paper, 0.004, 0.019, 0);         // pages
-    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.034, 0);           // front cover
-    part(new THREE.BoxGeometry(0.012, 0.038, 0.23), leather, -0.084, 0.019, 0);     // spine
-    part(new THREE.BoxGeometry(0.008, 0.04, 0.23), art.lit({ color: 0x1a1a1a }), 0.05, 0.02, 0); // elastic band
-    const pencil = part(new THREE.CylinderGeometry(0.004, 0.004, 0.15, 6), art.lit({ color: 0xc89a1a }), 0.12, 0.004, 0.02, 0.2);
-    pencil.rotation.x = Math.PI / 2;
-    const scrawl = art.makeScreen(0.13, 0.05, 128, 48);                             // name scratched on the cover
-    scrawl.ctx.fillStyle = 'rgba(0,0,0,0)'; scrawl.ctx.clearRect(0, 0, 128, 48);
-    scrawl.ctx.fillStyle = '#c8b890'; scrawl.ctx.font = 'italic bold 28px Georgia, serif'; scrawl.ctx.textAlign = 'center'; scrawl.ctx.textBaseline = 'middle';
-    scrawl.ctx.fillText('ROOK', 64, 26); scrawl.refresh();
-    scrawl.mesh.material.transparent = true;
-    scrawl.mesh.rotation.x = -Math.PI / 2; scrawl.mesh.position.set(0.005, 0.0385, -0.04);
-    book.add(scrawl.mesh);
-    logs.push({ ...LOGS[4], pos: new THREE.Vector3(bx, 1.4, bz), manual: true, book, covers: [leather] });
-  }
+  // Rook's notebook, left on an oil drum in the north-west corner
+  notebook(LOGS[4], 24.4, 0.88, -7.8, -0.4, 'drum');
 
   // Sorting bins along the south wall
   const binLabels = ['METAL', 'SALVAGE', 'UNITS'];
@@ -380,14 +368,14 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   decal('debt', 1.39, 1.75, -20.0, FACE.nx, 1.6, 0.8);
   decal('to_foundry', 1.39, 2.6, -12.8, FACE.nx, 1.1, 0.55);
   decal('to_pit', -1.39, 2.6, -21.4, FACE.px, 1.1, 0.55);
-  logScreen(LOGS[0], 1.37, 1.5, -15.1, FACE.nx, 'wall');
+  notebook(LOGS[0], 1.26, 1.15, -15.1, FACE.nx, 'shelf');
   // East (Pit to Scrapyard)
   decal('to_yard', 13.2, 2.6, -1.39, FACE.pz, 1.1, 0.55);
   decal('g_books', 19.6, 1.6, 1.39, FACE.nz, 2.6, 1.3);
   decal('hands', 20.8, 1.2, -1.39, FACE.pz, 1.6, 0.8);
   // Back corridor (Foundry to Scrapyard)
   decal('no_unit', 12.8, 1.8, -29.11, FACE.nz, 1.2, 0.6);
-  logScreen(LOGS[5], 23.4, 1.5, -31.88, FACE.pz, 'wall');
+  notebook(LOGS[5], 23.4, 1.15, -31.74, FACE.pz, 'shelf');
   decal('tally', 27.11, 1.5, -20, FACE.px, 1.6, 0.8);
   decal('g_waste', 29.89, 1.9, -15, FACE.nx, 2.4, 1.2);
   decal('value', 29.89, 1.75, -24.5, FACE.nx, 1.6, 0.8);

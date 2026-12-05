@@ -381,7 +381,7 @@ export class Ledger {
     const total = INTERESTS.reduce((a, k) => a + this.interests[k], 0);
     let r = Math.random() * total, pick = INTERESTS[0];
     for (const k of INTERESTS) { r -= this.interests[k]; if (r <= 0) { pick = k; break; } }
-    return { ...DARES[pick](n), interest: pick, reward: 40 + n * 15 };
+    return { ...DARES[pick](n), interest: pick, reward: 15 + n * 5 };
   }
 
   checkDare(d, s) {

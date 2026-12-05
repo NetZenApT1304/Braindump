@@ -2931,34 +2931,39 @@ function updateValves(dt) {
 
 
 // =====================================================================
-// Rook's notebook: point at it (or click it) to read, but only between rounds
+// Notebooks: the logs left around the Works. Point at one (or click it) to read it, between rounds only
 // =====================================================================
-const rookLog = map.logs.find(l => l.manual);
-const notePage = (() => {
-  const scr = art.makeScreen(0.46, 0.72, 460, 720);
-  const g = scr.ctx;
-  // aged, ruled notebook paper with Rook's handwriting
+const bookLogs = map.logs.filter(l => l.manual);
+const pageScr = art.makeScreen(0.46, 0.72, 460, 720);
+const notePage = pageScr.mesh;
+notePage.visible = false;
+scene.add(notePage);
+function drawPage(log) {
+  const g = pageScr.ctx;
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  // aged, ruled notebook paper
   g.fillStyle = '#e4d8b8'; g.fillRect(0, 0, 460, 720);
   for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(90,60,20,${Math.random() * 0.06})`; g.fillRect(Math.random() * 460, Math.random() * 720, 2 + Math.random() * 6, 2 + Math.random() * 6); }
-  const stain = g.createRadialGradient(370, 560, 10, 370, 560, 90); stain.addColorStop(0, 'rgba(120,70,20,0)'); stain.addColorStop(0.8, 'rgba(120,70,20,0.12)'); stain.addColorStop(1, 'rgba(120,70,20,0)');
-  g.fillStyle = stain; g.fillRect(0, 0, 460, 600);
+  const sx = 120 + Math.random() * 260, sy = 380 + Math.random() * 260;
+  const stain = g.createRadialGradient(sx, sy, 10, sx, sy, 90); stain.addColorStop(0, 'rgba(120,70,20,0)'); stain.addColorStop(0.8, 'rgba(120,70,20,0.12)'); stain.addColorStop(1, 'rgba(120,70,20,0)');
+  g.fillStyle = stain; g.fillRect(0, 0, 460, 720);
   g.strokeStyle = 'rgba(70,110,170,0.35)'; g.lineWidth = 1.5;
   for (let y = 138; y < 680; y += 26) { g.beginPath(); g.moveTo(20, y); g.lineTo(440, y); g.stroke(); }
   g.strokeStyle = 'rgba(190,60,50,0.45)'; g.beginPath(); g.moveTo(58, 20); g.lineTo(58, 700); g.stroke();
   for (let y = 40; y < 720; y += 70) { g.fillStyle = '#b8ac90'; g.beginPath(); g.arc(24, y, 7, 0, Math.PI * 2); g.fill(); }   // binder holes
-  g.fillStyle = '#2a2018'; g.font = 'italic bold 30px Georgia, serif'; g.textBaseline = 'alphabetic';
-  g.fillText('Day eleven', 70, 92);
-  g.font = 'italic 18px Georgia, serif'; g.fillStyle = '#2a2a3a';
-  let row = 0;                                                      // paragraphs, one ruled line apart
-  for (const para of (rookLog?.body ?? '').split('\n')) { for (const l of art.wrapText(g, para, 365)) g.fillText(l, 68, 134 + 26 * row++); row++; }
-  g.fillStyle = '#2a2018'; g.font = 'italic 24px Georgia, serif'; g.fillText('— R.', 340, Math.max(134 + 26 * row, 660));
+  // typed pages (the notice, the system printout) or handwriting
+  const head = log.typed ? 'bold 22px monospace' : 'italic bold 28px Georgia, serif';
+  const text = log.typed ? '16px monospace' : 'italic 18px Georgia, serif';
+  g.fillStyle = '#2a2018'; g.font = head;
+  art.wrapText(g, log.heading ?? log.title, 370).forEach((l, k) => g.fillText(l, 68, 92 + k * 28));
+  g.font = text; g.fillStyle = log.typed ? '#1a1a1a' : '#2a2a3a';
+  let row = 0;                                                       // paragraphs, one ruled line apart
+  for (const para of log.body.split('\n')) { for (const l of art.wrapText(g, para, 365)) g.fillText(l, 68, 134 + 26 * row++); row++; }
+  if (log.sign) { g.fillStyle = '#2a2018'; g.font = 'italic 24px Georgia, serif'; g.fillText(log.sign, 340, Math.max(134 + 26 * row, 660)); }
   g.fillStyle = 'rgba(40,30,20,0.55)'; g.font = '15px monospace'; g.textAlign = 'center';
   g.fillText('POINT AND PULL TRIGGER (OR CLICK) TO CLOSE', 230, 708);
-  scr.refresh();
-  scr.mesh.visible = false;
-  scene.add(scr.mesh);
-  return scr.mesh;
-})();
+  pageScr.refresh();
+}
 const noteWarn = (() => {
   const scr = art.makeScreen(0.62, 0.16, 512, 132);
   const g = scr.ctx;
@@ -2972,11 +2977,12 @@ const noteWarn = (() => {
   scr.mesh.material.transparent = true;
   scr.mesh.visible = false;
   scene.add(scr.mesh);
-  return { mesh: scr.mesh, t: 0 };
+  return { mesh: scr.mesh, t: 0, log: null };
 })();
-const noteState = { open: false, at: new THREE.Vector3() };
+const noteState = { open: null, at: new THREE.Vector3() };
 const noteWorld = new THREE.Vector3(), noteFwd = new THREE.Vector3();
-function openNotebook() {
+function openNotebook(log) {
+  drawPage(log);
   camera.getWorldPosition(camWorld);
   camera.getWorldDirection(noteFwd);
   const pitch = Math.max(-0.6, Math.min(0.4, Math.asin(Math.max(-1, Math.min(1, noteFwd.y)))));   // where you're looking, within reason
@@ -2986,61 +2992,62 @@ function openNotebook() {
   notePage.position.copy(camWorld).addScaledVector(noteFwd, 0.6);
   notePage.lookAt(camWorld);
   notePage.visible = true;
-  noteState.open = true; noteState.at.copy(camWorld);
+  noteState.open = log; noteState.at.copy(camWorld);
   noise(4000, 0.25, 0.08); tone(300, 0.06, 0.04, 'sine');           // pages rustling
-  if (rookLog && ledger.readLog(rookLog.id, rookLog.key, map.logs.length)) { tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120); }
+  if (ledger.readLog(log.id, log.key, map.logs.length)) { tone(520, 0.12, 0.08, 'sine'); setTimeout(() => tone(780, 0.2, 0.08, 'sine'), 120); }
 }
 function closeNotebook() {
   if (!noteState.open) return;
-  noteState.open = false; notePage.visible = false;
+  noteState.open = null; notePage.visible = false;
   noise(3000, 0.18, 0.06);
 }
-function pressNotebook() {
-  if (noteState.open) { closeNotebook(); return; }
+function pressNotebook(log = bookLogs.find(l => l.id === 'rook')) {
+  if (noteState.open === log) { closeNotebook(); return; }
   if (G.state === 'wave') {                                          // no reading in a fight
-    noteWarn.t = 3.5;
+    noteWarn.t = 3.5; noteWarn.log = log;
     tone(140, 0.12, 0.1, 'square');
     return;
   }
-  openNotebook();
+  openNotebook(log);
 }
-const notebookBtn = rookLog && (() => {
+const notebookBtns = bookLogs.map(log => {
   const hit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.34), new THREE.MeshBasicMaterial({ visible: false }));
   const holder = new THREE.Group();
   holder.position.y = 0.03;
-  rookLog.book.add(holder);
+  log.book.add(holder);
   holder.add(hit);
-  const b = { mesh: hit, enabled: true, local: true, hovered: false, pressT: 0, onPress: pressNotebook,
-    draw() { for (const m of rookLog.covers) m.emissive.setHex(b.hovered ? 0x5a3a18 : 0x000000); } };
+  const b = { mesh: hit, log, enabled: true, local: true, hovered: false, pressT: 0, onPress: () => pressNotebook(log),
+    draw() { for (const m of log.covers) m.emissive.setHex(b.hovered ? 0x5a3a18 : 0x000000); } };
   hit.userData.button = b;
   buttons.push(b);
   return b;
-})();
-const pageBtn = (() => {
+});
+const notebookBtn = notebookBtns.find(b => b.log.id === 'rook');
+(() => {
   const hit = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.72), new THREE.MeshBasicMaterial({ visible: false }));
   const holder = new THREE.Group(); holder.position.z = -0.017;    // the button press nudges hit.position.z
   notePage.add(holder); holder.add(hit);
   const b = { mesh: hit, enabled: true, local: true, hovered: false, pressT: 0, onPress: closeNotebook, draw() {} };
   hit.userData.button = b;
   buttons.push(b);
-  return b;
 })();
 function updateNotebook(dt) {
   if (noteState.open) {
     camera.getWorldPosition(camWorld);
     if (G.state === 'wave' || camWorld.distanceTo(noteState.at) > 1.5) closeNotebook();   // walked off, or the wave started
   }
-  if (noteWarn.t > 0 && rookLog) {
+  if (noteWarn.t > 0 && noteWarn.log) {
     noteWarn.t -= dt;
-    rookLog.book.getWorldPosition(noteWorld);
+    noteWarn.log.book.getWorldPosition(noteWorld);
     noteWarn.mesh.visible = true;
     noteWarn.mesh.position.set(noteWorld.x, noteWorld.y + 0.55 + Math.sin(clock.elapsedTime * 3) * 0.01, noteWorld.z);
     camera.getWorldPosition(camWorld);
     noteWarn.mesh.lookAt(camWorld);
     noteWarn.mesh.material.opacity = Math.min(1, noteWarn.t * 2);
   } else noteWarn.mesh.visible = false;
-  // a faint glint so you notice it
-  if (rookLog && !notebookBtn.hovered) { const k = Math.max(0, Math.sin(clock.elapsedTime * 2.2)) ** 8 * 0.25; for (const m of rookLog.covers) m.emissive.setRGB(k * 0.6, k * 0.4, k * 0.15); }
+  // a faint glint so you notice them
+  const k = Math.max(0, Math.sin(clock.elapsedTime * 2.2)) ** 8 * 0.25;
+  for (const b of notebookBtns) if (!b.hovered) for (const m of b.log.covers) m.emissive.setRGB(k * 0.6, k * 0.4, k * 0.15);
 }
 
 // =====================================================================
@@ -4441,7 +4448,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, pressNotebook, notebookBtn, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, pressNotebook, notebookBtn, notebookBtns, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
