@@ -2935,25 +2935,25 @@ function updateValves(dt) {
 // =====================================================================
 const rookLog = map.logs.find(l => l.manual);
 const notePage = (() => {
-  const scr = art.makeScreen(0.46, 0.6, 460, 600);
+  const scr = art.makeScreen(0.46, 0.72, 460, 720);
   const g = scr.ctx;
   // aged, ruled notebook paper with Rook's handwriting
-  g.fillStyle = '#e4d8b8'; g.fillRect(0, 0, 460, 600);
-  for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(90,60,20,${Math.random() * 0.06})`; g.fillRect(Math.random() * 460, Math.random() * 600, 2 + Math.random() * 6, 2 + Math.random() * 6); }
-  const stain = g.createRadialGradient(360, 470, 10, 360, 470, 90); stain.addColorStop(0, 'rgba(120,70,20,0)'); stain.addColorStop(0.8, 'rgba(120,70,20,0.12)'); stain.addColorStop(1, 'rgba(120,70,20,0)');
+  g.fillStyle = '#e4d8b8'; g.fillRect(0, 0, 460, 720);
+  for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(90,60,20,${Math.random() * 0.06})`; g.fillRect(Math.random() * 460, Math.random() * 720, 2 + Math.random() * 6, 2 + Math.random() * 6); }
+  const stain = g.createRadialGradient(370, 560, 10, 370, 560, 90); stain.addColorStop(0, 'rgba(120,70,20,0)'); stain.addColorStop(0.8, 'rgba(120,70,20,0.12)'); stain.addColorStop(1, 'rgba(120,70,20,0)');
   g.fillStyle = stain; g.fillRect(0, 0, 460, 600);
   g.strokeStyle = 'rgba(70,110,170,0.35)'; g.lineWidth = 1.5;
-  for (let y = 120; y < 560; y += 34) { g.beginPath(); g.moveTo(20, y); g.lineTo(440, y); g.stroke(); }
-  g.strokeStyle = 'rgba(190,60,50,0.45)'; g.beginPath(); g.moveTo(58, 20); g.lineTo(58, 580); g.stroke();
-  for (let y = 40; y < 600; y += 70) { g.fillStyle = '#b8ac90'; g.beginPath(); g.arc(24, y, 7, 0, Math.PI * 2); g.fill(); }   // binder holes
+  for (let y = 138; y < 680; y += 26) { g.beginPath(); g.moveTo(20, y); g.lineTo(440, y); g.stroke(); }
+  g.strokeStyle = 'rgba(190,60,50,0.45)'; g.beginPath(); g.moveTo(58, 20); g.lineTo(58, 700); g.stroke();
+  for (let y = 40; y < 720; y += 70) { g.fillStyle = '#b8ac90'; g.beginPath(); g.arc(24, y, 7, 0, Math.PI * 2); g.fill(); }   // binder holes
   g.fillStyle = '#2a2018'; g.font = 'italic bold 30px Georgia, serif'; g.textBaseline = 'alphabetic';
   g.fillText('Day eleven', 70, 92);
-  g.font = 'italic 23px Georgia, serif'; g.fillStyle = '#2a2a3a';
-  const body = rookLog ? rookLog.body.replace(/^Day eleven out here\.\s*/, 'Out here. ') : '';
-  art.wrapText(g, body, 360).forEach((l, i) => g.fillText(l, 70, 114 + 34 * (i + 0.6)));
-  g.fillStyle = '#2a2018'; g.font = 'italic 24px Georgia, serif'; g.fillText('— R.', 330, 540);
+  g.font = 'italic 18px Georgia, serif'; g.fillStyle = '#2a2a3a';
+  let row = 0;                                                      // paragraphs, one ruled line apart
+  for (const para of (rookLog?.body ?? '').split('\n')) { for (const l of art.wrapText(g, para, 365)) g.fillText(l, 68, 134 + 26 * row++); row++; }
+  g.fillStyle = '#2a2018'; g.font = 'italic 24px Georgia, serif'; g.fillText('— R.', 340, Math.max(134 + 26 * row, 660));
   g.fillStyle = 'rgba(40,30,20,0.55)'; g.font = '15px monospace'; g.textAlign = 'center';
-  g.fillText('POINT AND PULL TRIGGER (OR CLICK) TO CLOSE', 230, 588);
+  g.fillText('POINT AND PULL TRIGGER (OR CLICK) TO CLOSE', 230, 708);
   scr.refresh();
   scr.mesh.visible = false;
   scene.add(scr.mesh);
@@ -3017,7 +3017,7 @@ const notebookBtn = rookLog && (() => {
   return b;
 })();
 const pageBtn = (() => {
-  const hit = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
+  const hit = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.72), new THREE.MeshBasicMaterial({ visible: false }));
   const holder = new THREE.Group(); holder.position.z = -0.017;    // the button press nudges hit.position.z
   notePage.add(holder); holder.add(hit);
   const b = { mesh: hit, enabled: true, local: true, hovered: false, pressT: 0, onPress: closeNotebook, draw() {} };

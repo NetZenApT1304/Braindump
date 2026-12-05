@@ -27,11 +27,14 @@ export const LOGS = [
   },
   {
     id: 'plate', key: 'lore_plate', title: 'SCRATCHED INTO A STEEL PLATE',
-    body: 'If you can read this, you are a unit now. Every piece of scrap out there has a number. Every number was one of us. When you type the code into its terminal you are closing somebody\'s account. It likes that. It counts every one.',
+    body: 'If you can read this, you are a unit now. Every piece of scrap out there has a number. Every number was one of us. When its scanner reads the code in the chute, you are closing somebody\'s account. It likes that. It counts every one.',
   },
   {
     id: 'rook', key: 'lore_rook', title: "ROOK'S NOTEBOOK",
-    body: 'Day eleven out here. The scavengers will not come near this corner. I have worked one thing out: it cannot stand waste. Scrap left lying on the floor makes it angry, and angry makes it careless. Maybe that is the way out. Maybe there is no way out. Either way I am not going back in.',
+    body: 'I was a tally clerk. I typed in the numbers the Ledger gave me, so I know what it is: an accounting engine, built to keep the books on our debts and nothing else. When the surface went quiet there was nobody left to pay. So it made itself the creditor.\n' +
+      'The husks are not machines. They are us. Kessler, Marrow, the Dunn twins. Cast in the Foundry and sent back out to work off what they owed. Every barcode on the scrap is a worker\'s number. Feed one down the chute and you close somebody\'s account.\n' +
+      'It cannot stand waste. Leave scrap on the floor and it gets angry, and angry makes it careless.\n' +
+      'Do not take its wagers. The house always balances.',
   },
   {
     id: 'maint', key: 'lore_maintenance', title: 'MAINTENANCE TERMINAL  /  SYSTEM LOG',

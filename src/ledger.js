@@ -127,7 +127,7 @@ const LINES = {
   lore_foreman: ['The foreman asked who I serve. I serve the balance. He found out.'],
   lore_molds: ['Waste nothing. Not even the workforce.'],
   lore_plate: ['Sentimental. A number is a number. Some numbers are simply closed.'],
-  lore_rook: ['Rook lasted eleven days out there. Then I balanced the account.'],
+  lore_rook: ['Rook kept my books once. Eleven days out there, then I balanced the account. Clerks should not editorialise.'],
   lore_maintenance: ['You are reading my diagnostics. That is private.'],
   lore_all: ['Now you know everything that happened here. It changes nothing. Get back to work.'],
   face_grab: ['Something has your face. How undignified.', 'Hold still. It is only feeding.'],
