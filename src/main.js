@@ -2934,35 +2934,66 @@ function updateValves(dt) {
 // Notebooks: the logs left around the Works. Point at one (or click it) to read it, between rounds only
 // =====================================================================
 const bookLogs = map.logs.filter(l => l.manual);
-const pageScr = art.makeScreen(0.46, 0.72, 460, 720);
+// The page is drawn at twice its layout size so the text stays sharp in the headset
+const PAGE_W = 520, PAGE_H = 800, PAGE_RES = 2;
+const pageScr = art.makeScreen(0.52, 0.8, PAGE_W * PAGE_RES, PAGE_H * PAGE_RES);
+pageScr.tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 const notePage = pageScr.mesh;
 notePage.visible = false;
 scene.add(notePage);
-function drawPage(log) {
+// Long notes run over several pages: a fixed, comfortable text size, and you turn the page
+function pageLines(log) {
   const g = pageScr.ctx;
+  const face = log.typed ? '"Courier New", monospace' : 'Georgia, "Times New Roman", serif';
+  const size = log.typed ? 21 : 23, lh = Math.round(size * 1.45);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.font = `${size}px ${face}`;
+  const per = Math.floor((735 - 150) / lh) - (log.sign ? 1 : 0);
+  // fill pages a paragraph at a time, so a page turn falls between paragraphs where it can
+  const pages = [[]];
+  for (const para of log.body.split('\n')) {
+    let wrapped = art.wrapText(g, para, PAGE_W - 72 - 36);
+    let cur = pages[pages.length - 1];
+    const need = wrapped.length + (cur.length ? 1 : 0);
+    if (cur.length && cur.length + need > per) { cur = []; pages.push(cur); }
+    if (cur.length) cur.push('');
+    while (wrapped.length) {                                       // a paragraph longer than a page spills over
+      const room = per - cur.length;
+      cur.push(...wrapped.slice(0, room)); wrapped = wrapped.slice(room);
+      if (wrapped.length) { cur = []; pages.push(cur); }
+    }
+  }
+  return { face, size, lh, pages };
+}
+function drawPage(log, page = 0) {
+  const g = pageScr.ctx;
+  const { face, size, lh, pages } = pageLines(log);
+  const lines = pages[page] ?? [], last = page >= pages.length - 1;
+  g.setTransform(PAGE_RES, 0, 0, PAGE_RES, 0, 0);
   g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-  // aged, ruled notebook paper
-  g.fillStyle = '#e4d8b8'; g.fillRect(0, 0, 460, 720);
-  for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(90,60,20,${Math.random() * 0.06})`; g.fillRect(Math.random() * 460, Math.random() * 720, 2 + Math.random() * 6, 2 + Math.random() * 6); }
-  const sx = 120 + Math.random() * 260, sy = 380 + Math.random() * 260;
-  const stain = g.createRadialGradient(sx, sy, 10, sx, sy, 90); stain.addColorStop(0, 'rgba(120,70,20,0)'); stain.addColorStop(0.8, 'rgba(120,70,20,0.12)'); stain.addColorStop(1, 'rgba(120,70,20,0)');
-  g.fillStyle = stain; g.fillRect(0, 0, 460, 720);
-  g.strokeStyle = 'rgba(70,110,170,0.35)'; g.lineWidth = 1.5;
-  for (let y = 138; y < 680; y += 26) { g.beginPath(); g.moveTo(20, y); g.lineTo(440, y); g.stroke(); }
-  g.strokeStyle = 'rgba(190,60,50,0.45)'; g.beginPath(); g.moveTo(58, 20); g.lineTo(58, 700); g.stroke();
-  for (let y = 40; y < 720; y += 70) { g.fillStyle = '#b8ac90'; g.beginPath(); g.arc(24, y, 7, 0, Math.PI * 2); g.fill(); }   // binder holes
-  // typed pages (the notice, the system printout) or handwriting
-  const head = log.typed ? 'bold 22px monospace' : 'italic bold 28px Georgia, serif';
-  const text = log.typed ? '16px monospace' : 'italic 18px Georgia, serif';
-  g.fillStyle = '#2a2018'; g.font = head;
-  art.wrapText(g, log.heading ?? log.title, 370).forEach((l, k) => g.fillText(l, 68, 92 + k * 28));
-  g.font = text; g.fillStyle = log.typed ? '#1a1a1a' : '#2a2a3a';
-  let row = 0;                                                       // paragraphs, one ruled line apart
-  for (const para of log.body.split('\n')) { for (const l of art.wrapText(g, para, 365)) g.fillText(l, 68, 134 + 26 * row++); row++; }
-  if (log.sign) { g.fillStyle = '#2a2018'; g.font = 'italic 24px Georgia, serif'; g.fillText(log.sign, 340, Math.max(134 + 26 * row, 660)); }
-  g.fillStyle = 'rgba(40,30,20,0.55)'; g.font = '15px monospace'; g.textAlign = 'center';
-  g.fillText('POINT AND PULL TRIGGER (OR CLICK) TO CLOSE', 230, 708);
+  const L = 72, TEXT_W = PAGE_W - L - 36, TOP = 150;
+  // clean, light paper with faint rules lined up under the text
+  g.fillStyle = '#f2ead6'; g.fillRect(0, 0, PAGE_W, PAGE_H);
+  for (let k = 0; k < 250; k++) { g.fillStyle = `rgba(120,90,40,${Math.random() * 0.035})`; g.fillRect(Math.random() * PAGE_W, Math.random() * PAGE_H, 2 + Math.random() * 5, 2 + Math.random() * 5); }
+  g.strokeStyle = 'rgba(70,110,170,0.22)'; g.lineWidth = 1;
+  for (let y = TOP + 6; y < PAGE_H - 50; y += lh) { g.beginPath(); g.moveTo(22, y); g.lineTo(PAGE_W - 22, y); g.stroke(); }
+  g.strokeStyle = 'rgba(190,60,50,0.3)'; g.beginPath(); g.moveTo(L - 12, 20); g.lineTo(L - 12, PAGE_H - 20); g.stroke();
+  for (let y = 45; y < PAGE_H; y += 80) { g.fillStyle = '#d4c8ac'; g.beginPath(); g.arc(26, y, 7, 0, Math.PI * 2); g.fill(); }   // binder holes
+  // heading (greyed on the follow-on pages)
+  g.fillStyle = page ? 'rgba(26,20,14,0.45)' : '#1a140e'; g.font = `bold ${log.typed ? 24 : 30}px ${face}`;
+  art.wrapText(g, (log.heading ?? log.title) + (page ? ' (cont.)' : ''), TEXT_W).forEach((l, k) => g.fillText(l, L, 80 + k * 32));
+  g.fillStyle = 'rgba(26,20,14,0.5)'; g.fillRect(L, 108, TEXT_W, 2);
+  // body: dark ink, generous spacing
+  g.fillStyle = '#121218'; g.font = `${size}px ${face}`;
+  lines.forEach((l, k) => g.fillText(l, L, TOP + k * lh));
+  if (log.sign && last) { g.font = `italic ${size + 4}px ${face}`; g.fillText(log.sign, PAGE_W - 130, TOP + (lines.length + 0.8) * lh); }
+  g.fillStyle = 'rgba(40,30,20,0.65)'; g.font = 'bold 14px monospace'; g.textAlign = 'center';
+  const action = last ? 'TO CLOSE' : 'FOR THE NEXT PAGE';
+  g.fillText(`${pages.length > 1 ? `PAGE ${page + 1}/${pages.length}  ·  ` : ''}POINT AND PULL TRIGGER (OR CLICK) ${action}`, PAGE_W / 2, PAGE_H - 16);
+  if (!last) { g.font = 'bold 30px Georgia, serif'; g.textAlign = 'right'; g.fillText('→', PAGE_W - 30, PAGE_H - 44); }
+  g.setTransform(1, 0, 0, 1, 0, 0);
   pageScr.refresh();
+  return pages.length;
 }
 const noteWarn = (() => {
   const scr = art.makeScreen(0.62, 0.16, 512, 132);
@@ -2979,17 +3010,17 @@ const noteWarn = (() => {
   scene.add(scr.mesh);
   return { mesh: scr.mesh, t: 0, log: null };
 })();
-const noteState = { open: null, at: new THREE.Vector3() };
+const noteState = { open: null, at: new THREE.Vector3(), page: 0, pages: 1 };
 const noteWorld = new THREE.Vector3(), noteFwd = new THREE.Vector3();
 function openNotebook(log) {
-  drawPage(log);
+  noteState.page = 0; noteState.pages = drawPage(log, 0);
   camera.getWorldPosition(camWorld);
   camera.getWorldDirection(noteFwd);
   const pitch = Math.max(-0.6, Math.min(0.4, Math.asin(Math.max(-1, Math.min(1, noteFwd.y)))));   // where you're looking, within reason
   noteFwd.y = 0;
   if (noteFwd.lengthSq() < 1e-4) noteFwd.set(0, 0, -1);
   noteFwd.normalize().multiplyScalar(Math.cos(pitch)); noteFwd.y = Math.sin(pitch);
-  notePage.position.copy(camWorld).addScaledVector(noteFwd, 0.6);
+  notePage.position.copy(camWorld).addScaledVector(noteFwd, renderer.xr.isPresenting ? 0.55 : 0.72);   // a bit further on a flat screen so it all fits
   notePage.lookAt(camWorld);
   notePage.visible = true;
   noteState.open = log; noteState.at.copy(camWorld);
@@ -3000,6 +3031,11 @@ function closeNotebook() {
   if (!noteState.open) return;
   noteState.open = null; notePage.visible = false;
   noise(3000, 0.18, 0.06);
+}
+function turnPage() {
+  if (!noteState.open) return;
+  if (noteState.page < noteState.pages - 1) { drawPage(noteState.open, ++noteState.page); noise(4000, 0.2, 0.07); return; }
+  closeNotebook();
 }
 function pressNotebook(log = bookLogs.find(l => l.id === 'rook')) {
   if (noteState.open === log) { closeNotebook(); return; }
@@ -3024,10 +3060,10 @@ const notebookBtns = bookLogs.map(log => {
 });
 const notebookBtn = notebookBtns.find(b => b.log.id === 'rook');
 (() => {
-  const hit = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.72), new THREE.MeshBasicMaterial({ visible: false }));
+  const hit = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
   const holder = new THREE.Group(); holder.position.z = -0.017;    // the button press nudges hit.position.z
   notePage.add(holder); holder.add(hit);
-  const b = { mesh: hit, enabled: true, local: true, hovered: false, pressT: 0, onPress: closeNotebook, draw() {} };
+  const b = { mesh: hit, enabled: true, local: true, hovered: false, pressT: 0, onPress: turnPage, draw() {} };
   hit.userData.button = b;
   buttons.push(b);
 })();
@@ -4448,7 +4484,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, pressNotebook, notebookBtn, notebookBtns, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, pressNotebook, turnPage, notebookBtn, notebookBtns, noteState, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),
