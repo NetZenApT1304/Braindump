@@ -167,7 +167,14 @@ function buildAtlas() {
     g.beginPath(); g.moveTo(420, 30); g.lineTo(470, 80); g.moveTo(470, 30); g.lineTo(420, 80); g.stroke();
     g.fillStyle = '#9a1a10'; g.fillText('EXIT?', 410, 104);
   });
-  cell('cart', (g) => stencil(g, 'RECLAMATION DIV.'));
+  cell('cart', (g) => {                       // painted straight onto the cart: no plate behind it
+    center(g, 'RECLAMATION DIV.', CH / 2 - 22, 'bold 80px Impact, sans-serif', '#d8a020');
+    center(g, 'SALVAGE CART  No. 07', CH / 2 + 52, 'bold 38px Impact, sans-serif', '#d8a020');
+    g.globalCompositeOperation = 'destination-out';
+    for (let x = 30; x < CW - 30; x += 46) g.fillRect(x, CH / 2 - 60, 4, 76);   // stencil bridges
+    for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(0,0,0,${0.4 + Math.random() * 0.6})`; g.beginPath(); g.arc(Math.random() * CW, Math.random() * CH, 1 + Math.random() * 7, 0, Math.PI * 2); g.fill(); }   // chipped paint
+    g.globalCompositeOperation = 'source-over';
+  });
   cell('hands', (g, w, h) => {
     for (let k = 0; k < 6; k++) {
       const x = 40 + k * 78 + Math.random() * 20, y = 60 + Math.random() * 100;
@@ -199,13 +206,15 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   const { tex, cells } = buildAtlas();
   const decalGeos = [];
   // A sign on a wall: (x,y,z) centre, facing yaw (0 = faces +z), size w x h
-  function decal(name, x, y, z, yaw, w, h) {
+  function atlasPlane(name, w, h) {
     const { col, row } = cells[name];
     const geo = new THREE.PlaneGeometry(w, h);
     const uv = geo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (col + uv.getX(i)) / COLS, (ROWS - 1 - row + uv.getY(i)) / ROWS);
-    geo.rotateY(yaw).translate(x, y, z);
-    decalGeos.push(geo);
+    return geo;
+  }
+  function decal(name, x, y, z, yaw, w, h) {
+    decalGeos.push(atlasPlane(name, w, h).rotateY(yaw).translate(x, y, z));
   }
   const FACE = { pz: 0, nz: Math.PI, px: Math.PI / 2, nx: -Math.PI / 2 };
 
@@ -357,12 +366,67 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   });
   addBox(31.25, 35.95, 8.35, 9.7, 1.0);
 
-  // Tipped salvage cart spilling helmets
-  put(box(1.5, 0.9, 1.0), M.rust, 32.0, 0.5, -7.6, 0.3, 0, 1.25, true);
-  for (const [dx, dz] of [[-0.6, 0.55], [0.5, 0.6], [-0.4, -0.6], [0.6, -0.5]]) put(cylZ(0.18, 0.08, 10), M.metal, 32.0 + dx * 0.6, 0.2 + (dx > 0 ? 0.9 : 0.1), -7.6 + dz, 0.3);
-  for (let i = 0; i < 7; i++) put(new THREE.SphereGeometry(0.16, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), paleMetal, 31 + Math.random() * 1.5, 0.02, -6.7 - Math.random() * 1.2, 0, Math.random() < 0.5 ? Math.PI : 0.3, 0);
-  decal('cart', 32.33, 0.75, -7.14, 0.3 + FACE.pz, 1.1, 0.55);
-  addBox(31.2, 32.8, -8.2, -7.0, 1.0);
+  // Tipped salvage cart spilling helmets: an open steel tub on a wheeled chassis, knocked onto its side
+  {
+    const parts = [];                                   // built upright in the cart's own space, then tipped as one
+    const add = (geo, mat, x, y, z) => { parts.push([geo.translate(x, y, z), mat]); return geo; };
+    const W = 1.4, D = 0.9, H = 0.72, T = 0.035;
+    const tub = art.lit({ color: 0x6a3418, roughness: 0.8, metalness: 0.45 });       // Works-red, flaking
+    const tubDark = art.lit({ color: 0x3a1c10, roughness: 0.9, metalness: 0.3 });
+    const rubber = art.lit({ color: 0x161412, roughness: 0.95, metalness: 0 });
+    add(box(W, T, D), tubDark, 0, 0, 0);                                                 // floor (inside is darker, worn)
+    for (const sz of [-1, 1]) add(box(W, H, T), tub, 0, H / 2, sz * (D / 2));           // long sides
+    for (const sx of [-1, 1]) add(box(T, H, D), tub, sx * (W / 2), H / 2, 0);           // ends
+    // rolled steel rim and corner posts
+    for (const sz of [-1, 1]) add(box(W + 0.08, 0.05, 0.07), M.steel, 0, H, sz * (D / 2));
+    for (const sx of [-1, 1]) add(box(0.07, 0.05, D + 0.08), M.steel, sx * (W / 2), H, 0);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(box(0.07, H + 0.04, 0.07), M.metal, sx * (W / 2), H / 2, sz * (D / 2));
+    // ribs pressed into the sides, a hazard band under the rim, rivets along it
+    for (const sz of [-1, 1]) {
+      for (const x of sz < 0 ? [-0.64, 0.64] : [-0.35, 0, 0.35]) add(box(0.05, H - 0.1, 0.025), M.metal, x, H / 2, sz * (D / 2 + 0.02));   // the painted side is left smooth
+      add(box(W - 0.1, 0.06, 0.012), M.hazard, 0, H - 0.08, sz * (D / 2 + 0.024));
+      for (let x = -0.62; x <= 0.63; x += 0.124) add(cylZ(0.009, 0.02, 6), M.steel, x, H - 0.025, sz * (D / 2 + 0.04));
+    }
+    add(box(0.32, 0.22, 0.012), tubDark, 0.45, 0.32, D / 2 + 0.022);                   // a dent, scorched dark
+    // chassis: rails, axles, four wheels (one buckled), a tow hook
+    for (const z of [-0.3, 0.3]) add(box(W - 0.1, 0.06, 0.06), M.metal, 0, -0.05, z);
+    for (const x of [-0.45, 0.45]) {
+      add(cylZ(0.025, D + 0.12, 8), M.steel, x, -0.14, 0);
+      for (const sz of [-1, 1]) {
+        add(box(0.05, 0.12, 0.04), M.metal, x, -0.08, sz * 0.36);                       // forks
+        const wheel = cylZ(0.15, 0.07, 14);
+        if (x > 0 && sz > 0) wheel.rotateY(0.35);                                       // buckled
+        add(wheel, rubber, x, -0.14, sz * (D / 2 + 0.06));
+        add(cylZ(0.06, 0.08, 10), M.steel, x, -0.14, sz * (D / 2 + 0.06));             // hub
+      }
+    }
+    add(box(0.18, 0.04, 0.08), M.steel, W / 2 + 0.1, -0.05, 0);                        // tow hook
+    add(new THREE.TorusGeometry(0.05, 0.012, 6, 12, Math.PI * 1.5).rotateX(Math.PI / 2), M.steel, W / 2 + 0.2, -0.05, 0);
+    // push handle off the far end: two posts and a grip bar (bent)
+    for (const sz of [-1, 1]) add(cylY(0.018, 0.5, 6).rotateZ(0.5), M.steel, -W / 2 - 0.12, H + 0.15, sz * 0.32);
+    add(cylZ(0.022, 0.72, 8).rotateY(0.08), rubber, -W / 2 - 0.25, H + 0.36, 0.02);
+    // where it's going: flipped forward onto its rim, mouth down toward the yard, wheels in the air
+    const tip = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(2.15, 0.3, 0, 'YXZ'));
+    let minY = Infinity;
+    const bb = new THREE.Box3();
+    for (const [geo] of parts) { geo.applyMatrix4(tip); geo.computeBoundingBox(); minY = Math.min(minY, geo.boundingBox.min.y); }
+    const place = new THREE.Matrix4().makeTranslation(32.0, -minY - 0.02, -7.7);
+    for (const [geo, mat] of parts) { geo.applyMatrix4(place); geo.computeBoundingBox(); bb.union(geo.boundingBox); put(geo, mat, 0, 0, 0, 0, 0, 0, true); }
+    // the stencil, painted on the side that now faces the sky
+    decalGeos.push(atlasPlane('cart', 1.15, 0.58).rotateX(Math.PI).translate(0, H / 2, -D / 2 - 0.021).applyMatrix4(tip).applyMatrix4(place));
+    addBox(bb.min.x, bb.max.x, bb.min.z, bb.max.z, Math.min(1.1, bb.max.y));
+    // spilled out of the mouth: helmets, a couple still inside, and some broken plate
+    const cosY = Math.cos(0.3), sinY = Math.sin(0.3);
+    const yard = (lx, lz) => [32.0 + lx * cosY + lz * sinY, -7.7 - lx * sinY + lz * cosY];   // cart-relative spot on the floor
+    const helmet = () => new THREE.SphereGeometry(0.16, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    for (const [lx, lz, up] of [[-0.4, 0.55, true], [0.1, 0.75, false], [0.5, 0.6, true], [-0.15, 1.05, true], [0.35, 1.25, false], [-0.6, 1.0, false], [0.75, 0.95, true], [0.0, 1.55, true]]) {
+      const [x, z] = yard(lx, lz);
+      put(helmet(), paleMetal, x, up ? 0.0 : 0.16, z, Math.random() * 6, up ? 0 : Math.PI, (Math.random() - 0.5) * 0.4);
+      put(box(0.1, 0.012, 0.03), M.steel, x + 0.09, 0.02, z + 0.05, Math.random() * 3);   // chin strap clip
+    }
+    for (const [lx, lz] of [[-0.3, 0.2], [0.3, 0.25]]) { const [x, z] = yard(lx, lz); put(helmet(), paleMetal, x, 0.25, z, 0, 1.2, 0); }
+    for (const [lx, lz, r] of [[0.9, 0.5, 0.4], [-0.9, 0.7, 1.9], [0.2, 1.9, 0.9]]) { const [x, z] = yard(lx, lz); put(box(0.3, 0.02, 0.2), M.metal, x, 0.01, z, r); }
+  }
 
   // =================================================== CORRIDORS
   // North (Pit to Foundry)
