@@ -2661,14 +2661,154 @@ function ventFx(v, big) {
   tone(70, 0.6, nearVolume(valveWorld, 0.2), 'sawtooth', 40);
 }
 
+
+// The Foundry explosion: a fireball in the Foundry, then a wall of fire that rolls out through the
+// whole Works. Whoever it reaches dies (host decides; guests just watch it come).
+const BLAST_O = new THREE.Vector3(0, 2, -31);
+const BLAST_SPEED = 24;                    // m/s: about a second and a half to reach the Pit
+const blastLight = new THREE.PointLight(0xffb060, 0, 140, 1.1);
+blastLight.position.copy(BLAST_O);
+scene.add(blastLight);
+const fireTex = art.glowTexture('rgba(255,170,60,1)');
+const blastAdd = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const fireballs = [[0xfff2d0, 9, 1.0], [0xffb040, 7, 1.3], [0xff5a10, 12, 1.8]].map(([c, size, dur]) => {
+  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), blastAdd(c, 0));
+  m.position.copy(BLAST_O); m.visible = false; scene.add(m);
+  return { m, size, dur };
+});
+const fireFront = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), blastAdd(0xff6a18, 0));
+fireFront.material.side = THREE.DoubleSide;
+fireFront.position.copy(BLAST_O); fireFront.visible = false; scene.add(fireFront);
+const frontEdge = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), blastAdd(0xffe0a0, 0));
+frontEdge.material.side = THREE.DoubleSide;
+frontEdge.position.copy(BLAST_O); frontEdge.visible = false; scene.add(frontEdge);
+const flames = Array.from({ length: 90 }, () => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: fireTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  sp.visible = false; scene.add(sp);
+  return { sp, v: new THREE.Vector3(), life: 0, max: 1, size: 1 };
+});
+const debrisMat = darkMetal.clone(); debrisMat.emissive = new THREE.Color(0x7a2200);
+const debris = Array.from({ length: 28 }, (_, i) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.15 + Math.random() * 0.5, 0.08 + Math.random() * 0.3, 0.15 + Math.random() * 0.6), debrisMat);
+  m.visible = false; scene.add(m);
+  return { m, v: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0 };
+});
+const whiteout = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, fog: false }));
+whiteout.renderOrder = 1000;
+camera.add(whiteout);
+const blastFx = { t: -1 };                 // seconds since the blast, -1 when idle
+let blastKill = null;                      // host: who the fire front hasn't reached yet
+function explodeFoundry() {
+  blastFx.t = 0;
+  for (const f of fireballs) { f.m.visible = true; f.m.scale.setScalar(0.1); }
+  for (const p of flames) {
+    const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 + 0.1, Math.random() - 0.5).normalize();
+    p.sp.position.copy(BLAST_O).addScaledVector(dir, Math.random() * 2);
+    p.v.copy(dir).multiplyScalar(5 + Math.random() * 14);
+    p.life = p.max = 1.2 + Math.random() * 2; p.size = 1.5 + Math.random() * 2.5; p.sp.visible = true;
+  }
+  for (const d of debris) {
+    d.m.position.copy(BLAST_O).add(new THREE.Vector3((Math.random() - 0.5) * 3, Math.random(), (Math.random() - 0.5) * 3));
+    d.v.set((Math.random() - 0.5) * 22, 6 + Math.random() * 14, (Math.random() - 0.5) * 22);
+    d.spin.set(Math.random() * 12 - 6, Math.random() * 12 - 6, Math.random() * 12 - 6);
+    d.life = 9; d.m.visible = true;
+  }
+  for (const v of valves) ventFx(v, true);
+  for (let k = 0; k < 18; k++) puff(BLAST_O, steamDir.set(Math.random() - 0.5, 1, Math.random() - 0.5).normalize(), 1, 8, 3.5, 2.2);
+  // a crack, then the deep boom, then rolling thunder
+  noise(3000, 0.4, 0.8); noise(90, 3.5, 0.9); tone(38, 3, 0.6, 'sawtooth', 16);
+  setTimeout(() => { noise(60, 4, 0.6); tone(28, 3.5, 0.4, 'sawtooth', 14); }, 350);
+  for (const h of hands) pulse(h, 1, 400);
+}
+function engulf() {                        // the fire front reached you
+  G.blast = 1;
+  noise(400, 2.5, 0.9); noise(2500, 1.6, 0.5); tone(55, 2, 0.5, 'sawtooth', 20);
+  for (const h of hands) pulse(h, 1, 800);
+}
+function updateBlast(dt) {
+  if (G.blast) {
+    G.blast = Math.max(0, G.blast - dt * 0.35);
+    whiteout.material.opacity = Math.min(1, G.blast * 1.4);
+    whiteout.material.color.setRGB(1, 0.55 + 0.45 * G.blast, 0.2 + 0.8 * G.blast * G.blast);   // white-hot, cooling to orange
+  } else whiteout.material.opacity = 0;
+  if (blastFx.t < 0) return;
+  const t = (blastFx.t += dt);
+  blastLight.intensity = t < 0.15 ? 600 * (t / 0.15) : 600 * Math.exp(-(t - 0.15) * 1.6);
+  for (const f of fireballs) {
+    const k = Math.min(1, t / f.dur);
+    f.m.scale.setScalar(f.size * (1 - Math.pow(1 - k, 3)) * (1 + 0.05 * Math.sin(t * 30)));
+    f.m.rotation.set(t * 0.7, t * 1.1, 0);
+    f.m.material.opacity = k < 1 ? 0.9 * (1 - k * 0.6) : Math.max(0, 0.36 - (t - f.dur) * 0.4);
+    if (f.m.material.opacity <= 0 && k >= 1) f.m.visible = false;
+  }
+  const r = Math.max(0.1, (t - 0.3) * BLAST_SPEED);
+  const frontOn = t > 0.3 && r < 90;
+  fireFront.visible = frontEdge.visible = frontOn;
+  if (frontOn) {
+    fireFront.scale.setScalar(r); frontEdge.scale.setScalar(r * 1.02);
+    const fade = Math.min(1, (90 - r) / 30);
+    fireFront.material.opacity = 0.45 * fade; frontEdge.material.opacity = 0.35 * fade;
+    fireFront.rotation.y = t;
+  }
+  for (const p of flames) {
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    p.v.multiplyScalar(1 - dt * 1.2); p.v.y += dt * 3;
+    p.sp.position.addScaledVector(p.v, dt);
+    const k = 1 - p.life / p.max;
+    p.sp.scale.setScalar(p.size * (0.6 + k * 2));
+    p.sp.material.opacity = Math.max(0, 1 - k);
+    p.sp.material.color.setRGB(1, 0.9 - k * 0.6, 0.6 - k * 0.55);
+    if (p.life <= 0) p.sp.visible = false;
+  }
+  for (const d of debris) {
+    if (d.life <= 0) continue;
+    d.life -= dt;
+    d.v.y -= 9.8 * dt;
+    d.m.position.addScaledVector(d.v, dt);
+    d.m.rotation.x += d.spin.x * dt; d.m.rotation.y += d.spin.y * dt; d.m.rotation.z += d.spin.z * dt;
+    const P = d.m.position;                                          // stays inside the Foundry walls
+    if (P.x < -9.5 || P.x > 9.5) { P.x = Math.max(-9.5, Math.min(9.5, P.x)); d.v.x *= -0.4; }
+    if (P.z < -39.5 || P.z > -22.5) { P.z = Math.max(-39.5, Math.min(-22.5, P.z)); d.v.z *= -0.4; }
+    if (P.y < 0.08) { P.y = 0.08; d.v.y *= -0.3; d.v.x *= 0.6; d.v.z *= 0.6; d.spin.multiplyScalar(0.5); if (Math.abs(d.v.y) > 2) noise(800, 0.08, 0.1); }
+    if (P.y > 9) { P.y = 9; d.v.y = -Math.abs(d.v.y) * 0.3; }
+    debrisMat.emissive.setRGB(0.48 * Math.max(0, 1 - t / 6), 0.13 * Math.max(0, 1 - t / 6), 0);
+    if (d.life <= 0) d.m.visible = false;
+  }
+  // host: the front kills whoever it reaches
+  if (blastKill && !IS_CLIENT()) {
+    if (blastKill.host) {
+      camera.getWorldPosition(camWorld);
+      if (camWorld.distanceTo(BLAST_O) < r) {
+        blastKill.host = false;
+        engulf();
+        const was = aiTarget; aiTarget = null;     // this one is for the host, not whoever an enemy is chasing
+        hurtPlayer(9999);
+        aiTarget = was;
+      }
+    }
+    for (const pid of [...blastKill.remotes]) {
+      const rm = remotes.get(pid);
+      if (!rm || rm.dead) { blastKill.remotes.delete(pid); continue; }
+      if (rm.head && rm.head.distanceTo(BLAST_O) < r) { blastKill.remotes.delete(pid); net.sendTo(pid, { t: 'blast' }); damageRemote(pid, 9999); }
+    }
+    if ((!blastKill.host && !blastKill.remotes.size) || r > 120) {
+      blastKill = null;
+      if (G.state !== 'gameover') gameOver();      // nobody outruns it
+    }
+  }
+  if (t > 10) { blastFx.t = -1; blastLight.intensity = 0; }
+}
+
 // Host: start, run and settle the order
 let orderId = 1;
 function startOrder() {
   if (G.order || IS_CLIENT()) return;
-  G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0), reward: 40 + 15 * G.wave };
+  G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0) };
   map.openDoor('north');                         // it wants the job done, so it opens the way
   ledger.observe('orderStart');
-  setTermMessage(`VENT THE FOUNDRY +${G.order.reward} OR EVERYONE DIES`, '#ffcf6a');
+  setTermMessage('VENT THE FOUNDRY OR EVERYONE DIES', '#ffcf6a');
   for (let k = 0; k < 4; k++) setTimeout(() => tone(k % 2 ? 520 : 390, 0.35, 0.15, 'square'), k * 400);   // klaxon
 }
 function turnValve(i, a) {
@@ -2678,32 +2818,21 @@ function turnValve(i, a) {
   if (o.prog[i] >= 1 && o.prog.every(p => p >= 1)) completeOrder();
 }
 function completeOrder() {
-  const o = G.order;
-  G.order = null;
-  G.credits += o.reward;
-  G.stats.earned += o.reward;
-  setTermMessage(`FOUNDRY VENTED +${o.reward} CR`, '#6aff8a');
+  G.order = null;                                   // no pay: you get to live
+  setTermMessage('FOUNDRY VENTED. YOU LIVE', '#6aff8a');
   tone(440, 0.15, 0.15); setTimeout(() => tone(660, 0.15, 0.15), 150); setTimeout(() => tone(880, 0.3, 0.15), 300);
   ledger.observe('orderDone');
   if (IS_HOST()) net.send({ t: 'order', ok: 1 });
-  drawShop();
 }
 function failOrder() {
   G.order = null;
   map.flood();
-  for (const v of valves) ventFx(v, true);
-  noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25);
   setTermMessage('THE FOUNDRY EXPLODED', '#ff5a3a');
-  noise(60, 3, 0.7); tone(30, 2.5, 0.5, 'sawtooth', 18);
+  explodeFoundry();
   ledger.observe('orderFailed');
   if (IS_HOST()) net.send({ t: 'order', ok: 0 });
-  // the whole Works goes up: everyone dies, wherever they are
-  for (const [pid, r] of remotes) if (!r.dead) { net.sendTo(pid, { t: 'blast' }); damageRemote(pid, 9999); }
-  G.blast = 1;
-  const was = aiTarget; aiTarget = null;             // this one is for the host, not whoever an enemy is chasing
-  hurtPlayer(9999);
-  aiTarget = was;
-  if (G.state !== 'gameover') gameOver();
+  // the whole Works goes up: the fire front kills everyone it reaches, which is everyone
+  blastKill = { host: !G.down, remotes: new Set([...remotes].filter(([, r]) => !r.dead).map(([pid]) => pid)) };
 }
 function updateOrder(dt) {
   if (G.state !== 'wave') return;
@@ -2876,7 +3005,7 @@ function updateWave(dt) {
     G.spawnTimer = Math.max(0.5, 1.4 - G.wave * 0.06);
   }
   updateOrder(dt);
-  if (!G.spawnQueue.length && !G.enemies.length && !G.order) {   // a running work order keeps the wave going
+  if (!G.spawnQueue.length && !G.enemies.length && !G.order && !blastKill) {   // a running work order keeps the wave going
     G.state = 'intermission';
     clearProjectiles();
     map.calm();
@@ -3707,7 +3836,7 @@ function snapshot() {
   return {
     t: 's', e, s, pl, pr: G.projectiles.map(p => R3(p.mesh.position)),
     w: { st: G.state, wv: G.wave, cr: G.credits, wt: +G.waveTime.toFixed(1), en: G.lastScan, tm: termMessage, tc: termColor,
-      wo: G.order ? [G.order.id, +G.order.t.toFixed(1), G.order.total, G.order.reward, ...G.order.prog.map(p => +p.toFixed(3))] : 0,
+      wo: G.order ? [G.order.id, +G.order.t.toFixed(1), G.order.total, ...G.order.prog.map(p => +p.toFixed(3))] : 0,
       sb: [startBtn.label, startBtn.enabled], of: G.offer ? 1 : 0, map: map.getNet() },
   };
 }
@@ -3797,13 +3926,13 @@ function clientMessage(m) {
     case 'say': speak(m.text, null, m.clip); break;
     case 'order':                                                   // the host's work order finished
       if (m.ok) { tone(440, 0.15, 0.15); setTimeout(() => tone(880, 0.3, 0.15), 200); }
-      else { for (const v of valves) ventFx(v, true); noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25); }
+      else explodeFoundry();
       break;
     case 'mood': Object.assign(ledger.mood, m.m); Object.assign(ledger.memory.interests, m.i); break;
     case 'start': leaveMenu(); break;
     case 'shot': remoteShot(m); break;
     case 'kill': spawnGibs(V3(m.p[0], m.p[1], m.p[2]), m.n); noise(500, 0.25, 0.3); tone(110, 0.25, 0.15, 'sawtooth', 40); break;
-    case 'blast': G.blast = 1; break;                                // you were in the Foundry when it blew
+    case 'blast': engulf(); break;                                // you were in the Foundry when it blew
     case 'ouch': G.damageFlash = Math.min(0.5, G.damageFlash + m.a * 0.04); for (const h of hands) pulse(h, 0.8, 60); noise(150, 0.15, 0.25); break;
     case 'grant':
       if (m.kind === 'weapon') { G.owned[m.item] = true; equip(m.item); tone(330, 0.15, 0.15); setTimeout(() => tone(500, 0.2, 0.15), 120); }
@@ -3882,7 +4011,7 @@ function applySnapshot(m) {
     G.wave = w.wv; G.credits = w.cr; G.waveTime = w.wt;
   }
   if (w.en !== G.lastScan) { G.lastScan = w.en; drawTerminal(); }
-  G.order = w.wo ? { id: w.wo[0], t: w.wo[1], total: w.wo[2], reward: w.wo[3], prog: w.wo.slice(4) } : null;
+  G.order = w.wo ? { id: w.wo[0], t: w.wo[1], total: w.wo[2], prog: w.wo.slice(3) } : null;
   if (w.tm !== termMessage || w.tc !== termColor) setTermMessage(w.tm, w.tc);
   startBtn.set(w.sb[0], w.sb[1]);
   showWagerButtons(!!w.of);
@@ -4147,6 +4276,7 @@ renderer.setAnimationLoop(() => {
   }
   G.regenFlash = Math.max(0, G.regenFlash - dt);
   updateValves(dt);
+  updateBlast(dt);
   updateScraps(dt);
   updateGibs(dt);
   if (!IS_CLIENT()) ledger.update(dt, G.state === 'intermission');
@@ -4160,7 +4290,6 @@ renderer.setAnimationLoop(() => {
   for (const tr of tracers) if (tr.life > 0) { tr.life -= dt; if (tr.life <= 0) tr.line.visible = false; }
   for (const g of gates) { g.glow = Math.max(0, g.glow - dt); g.mat.color.setRGB(0.05 + g.glow * 0.9, 0.004 + g.glow * 0.15, 0.002); }
   G.damageFlash = Math.max(0, G.damageFlash - dt * 0.8);
-  if (G.blast) { G.blast = Math.max(0, G.blast - dt * 0.5); G.damageFlash = Math.max(G.damageFlash, G.blast); for (const h of hands) if (G.blast > 0.6) pulse(h, 1, 30); }
   vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0) + (G.faceHugger ? 0.3 : 0) + (G.down ? 0.4 : 0);
   for (const b of buttons) {
     const hovered = hands.some(h => h.hoverButton === b);
@@ -4195,7 +4324,7 @@ renderer.setAnimationLoop(() => {
 
 // Handy for debugging from the browser console
 window.game = {
-  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
+  G, ledger, camera, fire, buttons, pressButton, net, remotes, snapshot, applySnapshot, hostMessage, enterMenu, leaveMenu, hostGame, joinGame, latchFace, ripOffFace, roar, toggleHolster, storeScrap, takeFromBag, wrist, drawWrist, startWave, logScrap, feedHopper, terminal, shop, drawShop, shopCards, startOrder, failOrder, blastFx, turnValve, valves, valveProgress, grabValve, applyTurn, desktopClick, grab, release, buy, buyUpgrade, equip,
   quickReload, magRelease, slideRelease, rackShortcut, rackBack, rackForward, pumpBack, pumpForward, models, hands, gun,
   leftHand, rightHandModel, map, player, renderer, answerDare, spawnEnemy, damageEnemy, hurtPlayer, walk,
   killAll: () => [...G.enemies].forEach(killEnemy),

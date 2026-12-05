@@ -104,9 +104,9 @@ const LINES = {
     'Pressure fault in the Foundry. Turn the valves. Quickly, unit.',
   ],
   order_done: [
-    'Pressure vented. Your bonus is credited. Do not get used to it.',
+    'Pressure vented. You live. Do not expect thanks.',
     'Valves open. The furnaces breathe. So do you, for now.',
-    'Work order complete. Payment issued.',
+    'Work order complete. Your continued existence is payment enough.',
   ],
   order_failed: [
     'Too slow. The Foundry goes up, and you with it.',
@@ -274,7 +274,7 @@ export class Ledger {
         if (this.saleCount++ === 0 || Math.random() < 0.3) this.say('sold', { value: data.value });
         break;
       case 'orderStart': m.curiosity = clamp(m.curiosity + 0.08); this.say('order_vent'); break;
-      case 'orderDone': this.feel('commerce', 0.3); m.boredom = clamp(m.boredom - 0.1); this.say('order_done'); break;
+      case 'orderDone': m.boredom = clamp(m.boredom - 0.1); this.say('order_done'); break;
       case 'orderFailed': m.amusement = clamp(m.amusement + 0.2); m.anger = clamp(m.anger + 0.05); this.say('order_failed'); break;
       case 'stolen': m.amusement = clamp(m.amusement + 0.1); if (Math.random() < 0.6) this.say('stolen'); break;
       case 'lostScrap': m.anger = clamp(m.anger + 0.05 * data.count); this.say('lost', { count: data.count }); break;
