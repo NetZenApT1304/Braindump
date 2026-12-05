@@ -31,7 +31,7 @@ export const LOGS = [
   },
   {
     id: 'rook', key: 'lore_rook', title: "ROOK'S NOTEBOOK",
-    body: 'Day eleven out here. The scavengers will not come near the fire. I have worked one thing out: it cannot stand waste. Scrap left lying on the floor makes it angry, and angry makes it careless. Maybe that is the way out. Maybe there is no way out. Either way I am not going back in.',
+    body: 'Day eleven out here. The scavengers will not come near this corner. I have worked one thing out: it cannot stand waste. Scrap left lying on the floor makes it angry, and angry makes it careless. Maybe that is the way out. Maybe there is no way out. Either way I am not going back in.',
   },
   {
     id: 'maint', key: 'lore_maintenance', title: 'MAINTENANCE TERMINAL  /  SYSTEM LOG',
@@ -316,21 +316,38 @@ export function buildStory({ put, box, cylY, cylZ, addBox, addCircle, M, scene }
   logScreen(LOGS[3], 37.58, 1.4, 0, FACE.nx, 'wall');
   for (let i = 0; i < 7; i++) put(cylY(0.03, 0.08 + Math.random() * 0.1, 6), candleMat, 37.2 - Math.random() * 0.25, 0.06, -1.5 + i * 0.5);
 
-  // Survivors' camp in the north-west corner
-  put(box(0.7, 0.1, 1.8), cloth, 23.2, 0.05, -8.6, 0.2);
-  put(box(0.7, 0.1, 1.8), art.lit({ color: 0x4a5a3a }), 24.2, 0.05, -8.9, -0.15);
-  put(new THREE.CylinderGeometry(0.32, 0.3, 0.9, 12, 1, true), M.rust, 24.9, 0.45, -7.4);
-  const fire = new THREE.Mesh(new THREE.CircleGeometry(0.3, 12).rotateX(-Math.PI / 2), fireMat);
-  fire.position.set(24.9, 0.86, -7.4);
-  scene.add(fire);
-  addCircle(24.9, -7.4, 0.35, 0.9);
-  put(box(0.9, 0.7, 0.7), M.rust, 25.6, 0.35, -9.2, 0.3, 0, 0, true);
-  put(box(0.6, 0.5, 0.6), M.metal, 25.5, 0.95, -9.2, 0.8, 0, 0, true);
-  addBox(25.1, 26.1, -9.65, -8.75, 1.2);
-  for (let i = 0; i < 6; i++) put(cylY(0.04, 0.1, 8), paleMetal, 23.6 + Math.random() * 1.2, 0.05, -7.6 - Math.random() * 0.6);
-  put(box(0.03, 2.6, 2.4), art.lit({ color: 0x3a3428 }), 23.3, 1.05, -8.8, 0, 0, -0.62);             // tarp lean-to
-  decal('map', 22.33, 1.7, -7.9, FACE.px, 1.1, 0.55);
-  logScreen(LOGS[4], 25.5, 1.2, -9.05, 0.7, 'desk');
+  // Rook's notebook, left on an oil drum in the north-west corner. You pick it up to read it (main.js)
+  {
+    const bx = 24.4, bz = -7.8, top = 0.88;
+    const drum = art.lit({ color: 0x5a2a16, roughness: 0.7, metalness: 0.5 });
+    put(cylY(0.3, top - 0.02, 16), drum, bx, (top - 0.02) / 2, bz, 0, 0, 0, true);
+    for (const y of [0.05, 0.3, 0.58, top - 0.04]) put(cylY(0.312, 0.035, 16), M.rust, bx, y, bz);   // rolled ribs
+    put(cylY(0.29, 0.02, 16), M.metal, bx, top - 0.01, bz);                                         // lid
+    put(cylY(0.03, 0.025, 8), M.steel, bx + 0.17, top + 0.005, bz - 0.08);                          // bung cap
+    addCircle(bx, bz, 0.34, top);
+    const book = new THREE.Group();
+    book.position.set(bx - 0.04, top, bz + 0.04);
+    book.rotation.y = 0.45;
+    scene.add(book);
+    const leather = art.lit({ color: 0x3a2214, roughness: 0.9, metalness: 0.05 });
+    const paper = art.lit({ color: 0xd8ccb0, roughness: 1, metalness: 0 });
+    const part = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; book.add(m); return m; };
+    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.004, 0);           // back cover
+    part(new THREE.BoxGeometry(0.16, 0.022, 0.22), paper, 0.004, 0.019, 0);         // pages
+    part(new THREE.BoxGeometry(0.17, 0.008, 0.23), leather, 0, 0.034, 0);           // front cover
+    part(new THREE.BoxGeometry(0.012, 0.038, 0.23), leather, -0.084, 0.019, 0);     // spine
+    part(new THREE.BoxGeometry(0.008, 0.04, 0.23), art.lit({ color: 0x1a1a1a }), 0.05, 0.02, 0); // elastic band
+    const pencil = part(new THREE.CylinderGeometry(0.004, 0.004, 0.15, 6), art.lit({ color: 0xc89a1a }), 0.12, 0.004, 0.02, 0.2);
+    pencil.rotation.x = Math.PI / 2;
+    const scrawl = art.makeScreen(0.13, 0.05, 128, 48);                             // name scratched on the cover
+    scrawl.ctx.fillStyle = 'rgba(0,0,0,0)'; scrawl.ctx.clearRect(0, 0, 128, 48);
+    scrawl.ctx.fillStyle = '#c8b890'; scrawl.ctx.font = 'italic bold 28px Georgia, serif'; scrawl.ctx.textAlign = 'center'; scrawl.ctx.textBaseline = 'middle';
+    scrawl.ctx.fillText('ROOK', 64, 26); scrawl.refresh();
+    scrawl.mesh.material.transparent = true;
+    scrawl.mesh.rotation.x = -Math.PI / 2; scrawl.mesh.position.set(0.005, 0.0385, -0.04);
+    book.add(scrawl.mesh);
+    logs.push({ ...LOGS[4], pos: new THREE.Vector3(bx, 1.4, bz), manual: true, book, covers: [leather] });
+  }
 
   // Sorting bins along the south wall
   const binLabels = ['METAL', 'SALVAGE', 'UNITS'];

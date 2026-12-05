@@ -20,7 +20,7 @@ Watching over all of it is **THE LEDGER**, the machine that runs the pit.
 
 The pit is the **Tithe Reclamation Works**, a debt-labour salvage facility beneath a dead city. Workers paid off what they owed by salvaging scrap, and the Ledger kept their books. When the surface went silent, the Ledger kept counting. With no creditor left, it took the debts for itself and began recovering "assets" from the workers. The husks are workers recast in the Foundry, and every barcode on the scrap is a dead worker's ID number. You are the newest unit.
 
-The story is told through the zones themselves (the foreman's booth, the casting molds, the memorial wall of ID tags, a survivors' camp, propaganda posters and graffiti) and through **6 readable logs**. Walk up to one to read it. The Ledger reacts the first time you read each, remembers which you've found between sessions, and the death screen shows how many you've found.
+The story is told through the zones themselves (the foreman's booth, the casting molds, the memorial wall of ID tags, propaganda posters and graffiti) and through **6 readable logs**. Walk up to a log screen to read it. Rook's notebook is different: it sits on an oil drum in the north-west corner of the Scrapyard, and you point at it and pull the trigger (or click it) to open its page in front of you. You can only read it between rounds; try during a wave and it tells you "There isn't any time to read (check between rounds)". Walk away, click the page or start the wave to put it down. The Ledger reacts the first time you read each, remembers which you've found between sessions, and the death screen shows how many you've found.
 
 ## The map
 
