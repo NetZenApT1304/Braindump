@@ -2668,7 +2668,7 @@ function startOrder() {
   G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0), reward: 40 + 15 * G.wave };
   map.openDoor('north');                         // it wants the job done, so it opens the way
   ledger.observe('orderStart');
-  setTermMessage(`VENT THE FOUNDRY +${G.order.reward}. GET OUT IF IT BLOWS`, '#ffcf6a');
+  setTermMessage(`VENT THE FOUNDRY +${G.order.reward} OR EVERYONE DIES`, '#ffcf6a');
   for (let k = 0; k < 4; k++) setTimeout(() => tone(k % 2 ? 520 : 390, 0.35, 0.15, 'square'), k * 400);   // klaxon
 }
 function turnValve(i, a) {
@@ -2693,20 +2693,17 @@ function failOrder() {
   map.flood();
   for (const v of valves) ventFx(v, true);
   noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25);
-  setTermMessage('FOUNDRY EXPLODED: THE WORKS IS FLOODING', '#ff5a3a');
+  setTermMessage('THE FOUNDRY EXPLODED', '#ff5a3a');
   noise(60, 3, 0.7); tone(30, 2.5, 0.5, 'sawtooth', 18);
   ledger.observe('orderFailed');
   if (IS_HOST()) net.send({ t: 'order', ok: 0 });
-  // it's a furnace explosion: anyone still in the Foundry dies
-  const inFoundry = (x, z) => x > -10 && x < 10 && z > -40 && z < -22;
-  for (const [pid, r] of remotes) if (r.head && !r.dead && inFoundry(r.head.x, r.head.z)) { net.sendTo(pid, { t: 'blast' }); damageRemote(pid, 9999); }
-  camera.getWorldPosition(camWorld);
-  if (inFoundry(camWorld.x, camWorld.z)) {
-    G.blast = 1;
-    const was = aiTarget; aiTarget = null;           // this one is for the host, not whoever an enemy is chasing
-    hurtPlayer(9999);
-    aiTarget = was;
-  }
+  // the whole Works goes up: everyone dies, wherever they are
+  for (const [pid, r] of remotes) if (!r.dead) { net.sendTo(pid, { t: 'blast' }); damageRemote(pid, 9999); }
+  G.blast = 1;
+  const was = aiTarget; aiTarget = null;             // this one is for the host, not whoever an enemy is chasing
+  hurtPlayer(9999);
+  aiTarget = was;
+  if (G.state !== 'gameover') gameOver();
 }
 function updateOrder(dt) {
   if (G.state !== 'wave') return;

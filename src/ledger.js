@@ -109,8 +109,8 @@ const LINES = {
     'Work order complete. Payment issued.',
   ],
   order_failed: [
-    'Too slow. The Foundry floods. Enjoy the heat.',
-    'You let it blow. Everything burns now, and I am billing you for it.',
+    'Too slow. The Foundry goes up, and you with it.',
+    'You let it blow. Everything burns now, and I am billing your remains.',
     'Pressure exceeded. Consider this a lesson in punctuality.',
   ],
   boss_intro: [
