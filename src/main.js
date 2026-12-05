@@ -2668,7 +2668,7 @@ function startOrder() {
   G.order = { id: orderId++, t: ORDER_TIME, total: ORDER_TIME, prog: valves.map(() => 0), reward: 40 + 15 * G.wave };
   map.openDoor('north');                         // it wants the job done, so it opens the way
   ledger.observe('orderStart');
-  setTermMessage(`WORK ORDER: VENT THE FOUNDRY +${G.order.reward}`, '#ffcf6a');
+  setTermMessage(`VENT THE FOUNDRY +${G.order.reward}. GET OUT IF IT BLOWS`, '#ffcf6a');
   for (let k = 0; k < 4; k++) setTimeout(() => tone(k % 2 ? 520 : 390, 0.35, 0.15, 'square'), k * 400);   // klaxon
 }
 function turnValve(i, a) {
@@ -2693,14 +2693,20 @@ function failOrder() {
   map.flood();
   for (const v of valves) ventFx(v, true);
   noise(120, 1.8, 0.5); tone(45, 1.6, 0.4, 'sawtooth', 25);
-  setTermMessage('FOUNDRY BLEW: THE WORKS IS FLOODING', '#ff5a3a');
-  // the blast scalds anyone still in the Foundry
-  const inFoundry = (x, z) => x > -10 && x < 10 && z > -40 && z < -22;
-  camera.getWorldPosition(camWorld);
-  if (inFoundry(camWorld.x, camWorld.z)) hurtPlayer(20);
-  for (const [pid, r] of remotes) if (r.head && !r.dead && inFoundry(r.head.x, r.head.z)) damageRemote(pid, 20);
+  setTermMessage('FOUNDRY EXPLODED: THE WORKS IS FLOODING', '#ff5a3a');
+  noise(60, 3, 0.7); tone(30, 2.5, 0.5, 'sawtooth', 18);
   ledger.observe('orderFailed');
   if (IS_HOST()) net.send({ t: 'order', ok: 0 });
+  // it's a furnace explosion: anyone still in the Foundry dies
+  const inFoundry = (x, z) => x > -10 && x < 10 && z > -40 && z < -22;
+  for (const [pid, r] of remotes) if (r.head && !r.dead && inFoundry(r.head.x, r.head.z)) { net.sendTo(pid, { t: 'blast' }); damageRemote(pid, 9999); }
+  camera.getWorldPosition(camWorld);
+  if (inFoundry(camWorld.x, camWorld.z)) {
+    G.blast = 1;
+    const was = aiTarget; aiTarget = null;           // this one is for the host, not whoever an enemy is chasing
+    hurtPlayer(9999);
+    aiTarget = was;
+  }
 }
 function updateOrder(dt) {
   if (G.state !== 'wave') return;
@@ -3800,6 +3806,7 @@ function clientMessage(m) {
     case 'start': leaveMenu(); break;
     case 'shot': remoteShot(m); break;
     case 'kill': spawnGibs(V3(m.p[0], m.p[1], m.p[2]), m.n); noise(500, 0.25, 0.3); tone(110, 0.25, 0.15, 'sawtooth', 40); break;
+    case 'blast': G.blast = 1; break;                                // you were in the Foundry when it blew
     case 'ouch': G.damageFlash = Math.min(0.5, G.damageFlash + m.a * 0.04); for (const h of hands) pulse(h, 0.8, 60); noise(150, 0.15, 0.25); break;
     case 'grant':
       if (m.kind === 'weapon') { G.owned[m.item] = true; equip(m.item); tone(330, 0.15, 0.15); setTimeout(() => tone(500, 0.2, 0.15), 120); }
@@ -4156,6 +4163,7 @@ renderer.setAnimationLoop(() => {
   for (const tr of tracers) if (tr.life > 0) { tr.life -= dt; if (tr.life <= 0) tr.line.visible = false; }
   for (const g of gates) { g.glow = Math.max(0, g.glow - dt); g.mat.color.setRGB(0.05 + g.glow * 0.9, 0.004 + g.glow * 0.15, 0.002); }
   G.damageFlash = Math.max(0, G.damageFlash - dt * 0.8);
+  if (G.blast) { G.blast = Math.max(0, G.blast - dt * 0.5); G.damageFlash = Math.max(G.damageFlash, G.blast); for (const h of hands) if (G.blast > 0.6) pulse(h, 1, 30); }
   vignette.material.opacity = G.damageFlash + (G.state === 'gameover' ? 0.35 : 0) + (G.faceHugger ? 0.3 : 0) + (G.down ? 0.4 : 0);
   for (const b of buttons) {
     const hovered = hands.some(h => h.hoverButton === b);
